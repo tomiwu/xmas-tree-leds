@@ -1,0 +1,13 @@
+{
+  "name": "xmas-tree-leds-sandcastle",
+  "private": true,
+  "type": "module",
+  "description": "Host-side Sandcastle loop for xmas-tree-leds.",
+  "scripts": {
+    "loop": "tsx main.mts"
+  },
+  "devDependencies": {
+    "@ai-hero/sandcastle": "0.18.0",
+    "tsx": "4.23.15"
+  }
+}
