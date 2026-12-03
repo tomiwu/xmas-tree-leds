@@ -92,6 +92,8 @@ jobs:
           curl -fsSL "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/${WASM_BINDGEN_VERSION}/${base}.tar.gz" | tar xz -C "$RUNNER_TEMP"
           sudo install -m 755 "$RUNNER_TEMP/${base}"/wasm-bindgen* /usr/local/bin/
           wasm-bindgen --version
+      - name: Build tree-core for WASM
+        run: cargo build --package tree-core --target wasm32-unknown-unknown
       - name: Build, run wasm-bindgen and check the gzip size (300 KB)
         run: scripts/wasm-size.sh 307200
 

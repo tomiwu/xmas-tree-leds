@@ -51,6 +51,7 @@ echo "==> 5/6 crap"
 scripts/crap.sh
 
 echo "==> 6/6 wasm"
+cargo build --package tree-core --target wasm32-unknown-unknown
 scripts/wasm-size.sh
 
 echo "All checks passed."
