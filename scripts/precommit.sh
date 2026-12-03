@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run the five checks from CLAUDE.md. Stop at the first error.
+# Run the six checks from CLAUDE.md. Stop at the first error.
 # Do not skip a step when a tool is missing: stop and name the tool.
 set -euo pipefail
 
@@ -23,6 +23,7 @@ require_cargo_subcommand() {
 require_tool cargo
 require_tool rustfmt
 require_tool gzip
+require_tool cargo-crap
 require_tool wasm-bindgen
 require_cargo_subcommand clippy
 require_cargo_subcommand llvm-cov
@@ -32,21 +33,24 @@ if ! rustup target list --installed 2>/dev/null | grep -qx wasm32-unknown-unknow
     exit 1
 fi
 
-echo "==> 1/5 fmt"
+echo "==> 1/6 fmt"
 cargo fmt --all --check
 # `firmware` is outside the workspace, so `cargo fmt --all` does not check it.
 rustfmt --edition 2024 --check firmware/build.rs firmware/src/main.rs
 
-echo "==> 2/5 clippy"
+echo "==> 2/6 clippy"
 cargo clippy --workspace --all-targets -- -D warnings
 
-echo "==> 3/5 test"
+echo "==> 3/6 test"
 cargo test --workspace
 
-echo "==> 4/5 coverage"
+echo "==> 4/6 coverage"
 cargo llvm-cov --package tree-core --package tree-mapping --fail-under-lines 85
 
-echo "==> 5/5 wasm"
+echo "==> 5/6 crap"
+scripts/crap.sh
+
+echo "==> 6/6 wasm"
 scripts/wasm-size.sh
 
 echo "All checks passed."

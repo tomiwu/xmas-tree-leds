@@ -27,7 +27,8 @@ Implement issue #{{ISSUE}} on branch `{{BRANCH}}`. Do only this issue.
 - Use the exact tool and crate versions in the issue text and in `docs/issues.md`. Do not search the web. For a crate that is not listed, run `cargo add <name>` and commit `Cargo.lock`.
 - The Xtensa ESP32 toolchain is not in this sandbox (PRD D7). You cannot build `firmware/` here. Keep firmware code small and simple. Put logic in `tree-core` with host tests. GitHub Actions builds the firmware.
 - `tree-core` is `no_std`. Effects are pure functions. Hardware is behind ports (traits). Tests use fakes.
-- The CI workflow is `.github/workflows/ci.yml`. Branch protection will require the job names `fmt`, `clippy`, `test`, `coverage`, `wasm`, `firmware-esp32`, `firmware-esp32s3`. Do not rename or remove these jobs. Do not skip a step when a tool or file is missing.
+- The CI workflow is `.github/workflows/ci.yml`. Branch protection will require the job names `fmt`, `clippy`, `test`, `coverage`, `wasm`, `crap`, `firmware-esp32`, `firmware-esp32s3`. Do not rename or remove these jobs. Do not skip a step when a tool or file is missing.
+- Keep the CRAP score of each function at 6 or less. `scripts/crap.sh` checks it (CI job `crap`). Write small functions with few branches. Test every branch. Do not use `--allow`, an exclude or a higher limit.
 - Keep the change under about 500 lines. If the issue needs more, stop and write a comment on the issue.
 - Never commit secrets. `.env` stays local. Put new keys in `.env.example` with empty values.
 - Do not push. Do not open a PR. Do not close the issue. The host does these steps.

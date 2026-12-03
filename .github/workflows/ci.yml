@@ -17,6 +17,9 @@ env:
   RUST_VERSION: 1.100.1
   LLVM_COV_VERSION: 0.9.2
   WASM_BINDGEN_VERSION: 0.2.130
+  CRAP_VERSION: 0.10.0
+  CRAP_SHA256: 20ea8e184e2d5a30bb44426d96fa539a88a188dae47c082643d9be8d881412e1
+  CRAP_LIMIT: 6
 
 # Branch protection uses these job names. Do not rename or remove a job.
 jobs:
@@ -91,6 +94,30 @@ jobs:
           wasm-bindgen --version
       - name: Build, run wasm-bindgen and check the gzip size (300 KB)
         run: scripts/wasm-size.sh 307200
+
+  crap:
+    name: crap
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          components: llvm-tools-preview
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-llvm-cov@${{ env.LLVM_COV_VERSION }}
+      - name: Install cargo-crap (pinned release, checked with SHA-256)
+        run: |
+          base="cargo-crap-x86_64-unknown-linux-gnu.tar.gz"
+          curl -fsSL -o "$RUNNER_TEMP/$base" "https://github.com/minikin/cargo-crap/releases/download/v${CRAP_VERSION}/${base}"
+          echo "${CRAP_SHA256}  $RUNNER_TEMP/$base" | sha256sum --check -
+          tar xzf "$RUNNER_TEMP/$base" -C "$RUNNER_TEMP"
+          sudo install -m 755 "$RUNNER_TEMP/cargo-crap" /usr/local/bin/cargo-crap
+          cargo crap --version
+      - uses: Swatinem/rust-cache@v2
+      - name: CRAP score of each function must be at most the limit
+        run: scripts/crap.sh "$CRAP_LIMIT"
 
   firmware-esp32:
     name: firmware-esp32
