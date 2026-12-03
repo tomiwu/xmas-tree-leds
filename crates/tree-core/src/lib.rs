@@ -12,6 +12,7 @@ pub mod effect;
 pub mod engine;
 pub mod frame;
 pub mod gamma;
+pub mod net;
 pub mod order;
 pub mod ports;
 pub mod spiral;
@@ -27,6 +28,11 @@ pub use effect::{EFFECTS, Effect, EffectFn, Params, find_effect, render};
 pub use engine::{CONFIG_KEY, Engine, Reply, Status};
 pub use frame::{Frame, FrameError, MAX_PIXELS, PixelPos};
 pub use gamma::GammaTable;
+pub use net::{
+    CREDENTIALS_KEY, CREDENTIALS_LEN, Credentials, HOTSPOT_PASSWORD_KEY, HOTSPOT_SSID,
+    HotspotPassword, NetError, RETRY_INTERVAL_MS, STATION_TIMEOUT_MS, WifiControl, WifiManager,
+    WifiState, load_credentials, load_hotspot_password, save_credentials, save_hotspot_password,
+};
 pub use order::ColorOrder;
 pub use ports::{Clock, KvStore, PixelSink, StoreError};
 pub use spiral::{MAX_LENGTH, MAX_TURNS, Positions, SpiralError, SpiralParams, spiral_positions};
