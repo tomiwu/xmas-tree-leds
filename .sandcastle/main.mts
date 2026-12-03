@@ -1,15 +1,17 @@
-// xmas-tree-leds Sandcastle loop: implement -> independent review -> local checks -> PR -> CI -> wait for Tomasz.
+// xmas-tree-leds Sandcastle loop: implement -> independent review -> local checks -> PR -> CI -> squash merge.
 //
 // One iteration:
 //   1. Find the open "Sandcastle" issues. An issue is ready when every "Blocked by #N" issue is closed.
 //      Order: priority label (critical, high, medium, low), then the lowest number.
 //   2. If the issue has an open PR (branch sandcastle/issue-<N>-*), resume it: wait for CI, fix CI failures.
-//      If CI is green, the PR waits for Tomasz. The loop never merges (merge rule: Tomasz's OK).
-//   3. Else: sandbox on a new branch. Claude Code implements. Cursor CLI (Grok, a different LLM) reviews.
+//      If CI is green, the loop squash-merges the PR (merge rule from Tomasz, 2026-12-03: merge when all CI is green).
+//   3. Else: sandbox on a new branch. Claude Code implements. A second agent reviews: Cursor CLI models from
+//      REVIEW_CURSOR_MODELS, or Claude Code (REVIEW_CLAUDE_MODEL) when that list is empty or no model works.
 //      Local checks run; the fixer gets the log (up to MAX_FIX_ATTEMPTS).
 //   4. Push, open the PR, wait up to CI_WAIT_MINUTES for GitHub Actions. On a CI failure the fixer gets
-//      the failed job logs (up to MAX_FIX_ATTEMPTS). Green CI: post "pr_opened".
-//   5. No ready issue: post "loop_idle" once, poll every IDLE_POLL_MINUTES (merges unblock issues).
+//      the failed job logs (up to MAX_FIX_ATTEMPTS). Green CI: squash merge, delete the branch,
+//      post "pr_merged", go on to the next ready issue. CI not green after the fix attempts: no merge, post "ci_failed".
+//   5. No ready issue: post "loop_idle" once, poll every IDLE_POLL_MINUTES.
 //      No open Sandcastle issue: post "done" and stop.
 // Events go to LOOP_WEBHOOK_URL with "Authorization: Bearer LOOP_WEBHOOK_KEY" (orchestrator env only).
 // Status for the loop-health routine: STATUS_FILE (state, lastOutputAt).
@@ -210,7 +212,10 @@ async function runClaude(box: sandcastle.Sandbox, options: RunOptions, model = C
   }
 }
 
-// Independent review with a different LLM than the author (Claude): Cursor CLI with Grok models.
+// Name of the reviewer of the current issue (for the PR text).
+let reviewer = `Claude Code (${REVIEW_CLAUDE_MODEL})`;
+
+// Review by a second agent: Cursor CLI models first (when REVIEW_CURSOR_MODELS has any), else Claude Code.
 async function runReview(box: sandcastle.Sandbox, args: Record<string, string>) {
   for (const model of REVIEW_CURSOR_MODELS) {
     const name = `reviewer-${model}`;
@@ -218,6 +223,7 @@ async function runReview(box: sandcastle.Sandbox, args: Record<string, string>) 
       const r = await box.run({ name, maxIterations: 1, promptFile: "./.sandcastle/review-prompt.md", promptArgs: args, agent: sandcastle.cursor(model) });
       if (!logHas(name, MODEL_NOT_AVAILABLE) && !logHas(name, LIMIT_ERROR)) {
         console.log(`Review done with Cursor CLI (${model}).`);
+        reviewer = `Cursor CLI (${model})`;
         return;
       }
       console.log(`Review model ${model} is not available. Try the next one.`);
@@ -225,7 +231,8 @@ async function runReview(box: sandcastle.Sandbox, args: Record<string, string>) 
       console.log(`Review with ${model} failed: ${`${e}`.slice(0, 200)}. Try the next one.`);
     }
   }
-  console.log(`No Cursor review model worked. Review with Claude Code (${REVIEW_CLAUDE_MODEL}).`);
+  console.log(`Review with Claude Code (${REVIEW_CLAUDE_MODEL}).`);
+  reviewer = `Claude Code (${REVIEW_CLAUDE_MODEL})`;
   await runClaude(box, { name: "reviewer-claude", maxIterations: 1, promptFile: "./.sandcastle/review-prompt.md", promptArgs: args }, REVIEW_CLAUDE_MODEL);
 }
 
@@ -301,27 +308,53 @@ async function driveCi(issue: Issue, branch: string, url: string): Promise<boole
   return false;
 }
 
-async function reportGreen(issue: Issue, url: string) {
-  const key = `pr_opened:${url}`;
-  if (notified()[key]) return;
-  await post("pr_opened", { issue: issue.number, pr: url });
-  markNotified(key);
-  console.log(`PR ${url} is green. It waits for Tomasz to merge.`);
+function prState(url: string): string {
+  return spawnSync("gh", ["pr", "view", url, "--json", "state", "--jq", ".state"], { encoding: "utf8" }).stdout.trim();
 }
 
-// Returns "green" | "red" | "pending" | "stuck"
+// CI is green: squash merge, delete the branch, close the issue if GitHub did not, post "pr_merged".
+// Returns true when the PR is merged. On a merge error: no "pr_merged", an issue comment and "ci_failed".
+async function mergeGreen(issue: Issue, url: string, branch: string): Promise<boolean> {
+  setState("merging", { pr: url });
+  const merge = spawnSync("gh", ["pr", "merge", url, "--squash"], { encoding: "utf8" });
+  if (merge.status !== 0 && prState(url) !== "MERGED") {
+    const reason = `${merge.stderr}`.trim().slice(0, 300);
+    console.log(`Merge of ${url} failed: ${reason}`);
+    const key = `merge_failed:${url}`;
+    if (!notified()[key]) {
+      spawnSync("gh", ["issue", "comment", String(issue.number), "--body",
+        `Sandcastle: CI is green but the squash merge of ${url} failed: ${reason}. The loop skips this issue until a human looks at it.`]);
+      await post("ci_failed", { issue: issue.number, pr: url });
+      markNotified(key);
+    }
+    return false;
+  }
+  spawnSync("gh", ["api", "-X", "DELETE", `repos/{owner}/{repo}/git/refs/heads/${branch}`], { encoding: "utf8" });
+  spawnSync("git", ["branch", "-D", branch], { encoding: "utf8" });
+  const issueState = spawnSync("gh", ["issue", "view", String(issue.number), "--json", "state", "--jq", ".state"], { encoding: "utf8" }).stdout.trim();
+  if (issueState === "OPEN") spawnSync("gh", ["issue", "close", String(issue.number), "--comment", `Merged in ${url}.`]);
+  const key = `pr_merged:${url}`;
+  if (!notified()[key]) {
+    await post("pr_merged", { issue: issue.number, pr: url });
+    markNotified(key);
+  }
+  console.log(`PR ${url} is green and merged.`);
+  return true;
+}
+
+// Returns "merged" | "red" | "pending" | "stuck"
 async function work(issue: Issue): Promise<string> {
   current = { issue: issue.number };
   const existing = openPrFor(issue.number);
   if (existing) {
     current.pr = existing.url;
     const s = ciState(existing.url);
-    if (s === "pass") { await reportGreen(issue, existing.url); return "green"; }
+    if (s === "pass") return (await mergeGreen(issue, existing.url, existing.headRefName)) ? "merged" : "red";
     if (notified()[`ci_failed:${existing.url}`]) return "red";
     console.log(`Resume the open PR ${existing.url} (CI: ${s}).`);
     prepareBranch(existing.headRefName);
     const ok = await driveCi(issue, existing.headRefName, existing.url);
-    if (ok) { await reportGreen(issue, existing.url); return "green"; }
+    if (ok) return (await mergeGreen(issue, existing.url, existing.headRefName)) ? "merged" : "red";
     return ciState(existing.url) === "pending" ? "pending" : "red";
   }
 
@@ -338,11 +371,11 @@ async function work(issue: Issue): Promise<string> {
   sh("git", ["push", "-f", "origin", branch]);
   const commits = sh("git", ["log", "--reverse", "--format=%B", `main..${branch}`]);
   const url = sh("gh", ["pr", "create", "--base", "main", "--head", branch, "--title", issue.title, "--body",
-    `This PR implements #${issue.number}.\n\n${commits}\n\nAuthor: Claude Code (${CLAUDE_MODEL}). Independent review: Cursor CLI (${REVIEW_CURSOR_MODELS.join(", ")}).\nLocal checks pass in the Sandcastle image (no Xtensa toolchain; firmware builds in CI only, PRD D7).\n\nMerge rule: Tomasz merges. The loop does not merge.\n\nCloses #${issue.number}`]);
+    `This PR implements #${issue.number}.\n\n${commits}\n\nAuthor: Claude Code (${CLAUDE_MODEL}). Independent review: ${reviewer}.\nLocal checks pass in the Sandcastle image (no Xtensa toolchain; firmware builds in CI only, PRD D7).\n\nMerge rule: the loop squash-merges this PR when all CI checks are green.\n\nCloses #${issue.number}`]);
   current.pr = url;
   console.log(`PR: ${url}`);
   const ok = await driveCi(issue, branch, url);
-  if (ok) { await reportGreen(issue, url); return "green"; }
+  if (ok) return (await mergeGreen(issue, url, branch)) ? "merged" : "red";
   return ciState(url) === "pending" ? "pending" : "red";
 }
 
@@ -384,15 +417,15 @@ async function main() {
       }
       console.log(`Issue #${issue.number}: ${result}.`);
       if (result === "stuck" || result === "red") skip.add(issue.number);
-      // Green waits for Tomasz; pending waits for CI. Look at the next ready issue.
-      if (result === "green" || result === "pending") continue;
+      // Pending waits for CI: look at the next ready issue. After a merge, start again from main.
+      if (result === "pending") continue;
       worked = true;
       break;
     }
     if (worked) { idlePosted = false; continue; }
 
     current = {};
-    setState("waiting", { reason: "no issue to work on: blocked, waiting for merge, or skipped", open: open.length });
+    setState("waiting", { reason: "no issue to work on: blocked by an open issue, waiting for CI, or skipped", open: open.length });
     if (!idlePosted) { await post("loop_idle"); idlePosted = true; }
     await sleep(IDLE_POLL_MS);
   }
