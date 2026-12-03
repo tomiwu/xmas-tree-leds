@@ -1,0 +1,5 @@
+# Stack size of the main task. The default is too small for Wi-Fi and HTTP.
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=8000
+
+# One tick each millisecond.
+CONFIG_FREERTOS_HZ=1000

@@ -1,0 +1,49 @@
+name: Build and lint the firmware
+description: Build `firmware/` for one chip with the Xtensa toolchain. Run clippy with warnings as errors.
+
+inputs:
+  chip:
+    description: Chip name. Use `esp32` or `esp32s3`.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Install system packages
+      shell: bash
+      run: sudo apt-get update && sudo apt-get install -y --no-install-recommends python3-venv libusb-1.0-0 libudev-dev
+
+    - name: Install the Xtensa toolchain
+      uses: esp-rs/xtensa-toolchain@v1.6
+      with:
+        version: "1.100.0.0"
+        buildtargets: ${{ inputs.chip }}
+        ldproxy: true
+
+    - name: Cache the ESP-IDF tools folder
+      uses: actions/cache@v4
+      with:
+        path: firmware/.embuild
+        key: embuild-${{ inputs.chip }}-v5.5.6-${{ hashFiles('firmware/Cargo.lock', 'firmware/.cargo/config.toml', 'firmware/sdkconfig.defaults') }}
+        restore-keys: |
+          embuild-${{ inputs.chip }}-v5.5.6-
+
+    - name: Cache Cargo downloads
+      uses: actions/cache@v4
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+        key: cargo-firmware-${{ inputs.chip }}-${{ hashFiles('firmware/Cargo.lock') }}
+        restore-keys: |
+          cargo-firmware-${{ inputs.chip }}-
+
+    - name: Build
+      shell: bash
+      working-directory: firmware
+      run: cargo build --release --target xtensa-${{ inputs.chip }}-espidf --no-default-features --features ${{ inputs.chip }}
+
+    - name: Clippy
+      shell: bash
+      working-directory: firmware
+      run: cargo clippy --target xtensa-${{ inputs.chip }}-espidf --no-default-features --features ${{ inputs.chip }} -- -D warnings

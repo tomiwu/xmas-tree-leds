@@ -1,0 +1,25 @@
+[package]
+name = "firmware"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[features]
+default = ["esp32"]
+esp32 = []
+esp32s3 = []
+
+[dependencies]
+esp-idf-svc = "=0.54.2"
+log = "0.4.35"
+
+[build-dependencies]
+embuild = "0.33.7"
+
+[profile.release]
+opt-level = "s"
+
+[profile.dev]
+debug = true
+opt-level = "z"
