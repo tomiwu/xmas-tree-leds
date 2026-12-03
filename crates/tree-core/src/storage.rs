@@ -1,0 +1,545 @@
+//! The binary storage format of the configuration and of the position table.
+//!
+//! Each record has the same layout. All numbers are little endian.
+//!
+//! | Bytes | Content |
+//! |-------|---------|
+//! | 1 | magic byte (one value for each record kind) |
+//! | 1 | format version |
+//! | n | payload |
+//! | 4 | CRC-32 (IEEE) of all bytes before it |
+//!
+//! The functions work on byte slices. They do not allocate and they do not panic.
+
+use crate::config::{Config, DataSpeed, NAME_MAX, WifiMode};
+use crate::frame::{MAX_PIXELS, PixelPos};
+use crate::order::ColorOrder;
+
+const CONFIG_MAGIC: u8 = 0xC0;
+const POSITIONS_MAGIC: u8 = 0xD0;
+const VERSION: u8 = 1;
+/// Magic byte, version byte and CRC-32.
+const OVERHEAD: usize = 6;
+const CRC_LEN: usize = 4;
+const CONFIG_PAYLOAD_LEN: usize = 8 + NAME_MAX;
+const POSITION_LEN: usize = 6;
+const COUNT_LEN: usize = 2;
+
+/// The size of an encoded `Config` in bytes.
+pub const CONFIG_LEN: usize = CONFIG_PAYLOAD_LEN + OVERHEAD;
+
+/// An error from the storage format.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StorageError {
+    /// The input has fewer bytes than the smallest record.
+    TooShort,
+    /// The first byte is not the magic byte of this record kind.
+    BadMagic,
+    /// The format version is not supported.
+    BadVersion,
+    /// The CRC-32 does not match the data.
+    BadCrc,
+    /// The payload size does not match the record kind or the stored count.
+    BadLength,
+    /// A field has a value that is not allowed.
+    InvalidField,
+    /// The output buffer is too small.
+    BufferTooSmall,
+}
+
+/// Return the CRC-32 (IEEE 802.3, reflected, polynomial 0xEDB88320) of `data`.
+fn crc32(data: &[u8]) -> u32 {
+    let mut crc = u32::MAX;
+    for byte in data {
+        crc ^= u32::from(*byte);
+        for _ in 0..8 {
+            crc = (crc >> 1) ^ (0xEDB8_8320 & (crc & 1).wrapping_neg());
+        }
+    }
+    !crc
+}
+
+/// Write a record to `out`. The payload starts as zeros. `fill` writes the payload.
+/// Return the record size.
+fn write_record(
+    out: &mut [u8],
+    magic: u8,
+    payload_len: usize,
+    fill: impl FnOnce(&mut [u8]),
+) -> Result<usize, StorageError> {
+    let total = payload_len + OVERHEAD;
+    let record = out.get_mut(..total).ok_or(StorageError::BufferTooSmall)?;
+    let (body, crc) = record.split_at_mut(total - CRC_LEN);
+    body[0] = magic;
+    body[1] = VERSION;
+    body[2..].fill(0);
+    fill(&mut body[2..]);
+    crc.copy_from_slice(&crc32(body).to_le_bytes());
+    Ok(total)
+}
+
+/// Check the magic byte and the version.
+fn check_header(header: [u8; 2], magic: u8) -> Result<(), StorageError> {
+    if header[0] != magic {
+        return Err(StorageError::BadMagic);
+    }
+    if header[1] != VERSION {
+        return Err(StorageError::BadVersion);
+    }
+    Ok(())
+}
+
+/// Check a record and return its payload.
+fn read_record(bytes: &[u8], magic: u8) -> Result<&[u8], StorageError> {
+    if bytes.len() < OVERHEAD {
+        return Err(StorageError::TooShort);
+    }
+    check_header([bytes[0], bytes[1]], magic)?;
+    let (body, crc) = bytes.split_at(bytes.len() - CRC_LEN);
+    if crc != crc32(body).to_le_bytes() {
+        return Err(StorageError::BadCrc);
+    }
+    Ok(&body[2..])
+}
+
+fn read_u16(bytes: &[u8], at: usize) -> u16 {
+    u16::from_le_bytes([bytes[at], bytes[at + 1]])
+}
+
+fn read_i16(bytes: &[u8], at: usize) -> i16 {
+    i16::from_le_bytes([bytes[at], bytes[at + 1]])
+}
+
+/// Write a `Config` to `out`. Return the number of bytes written.
+pub fn encode_config(config: &Config, out: &mut [u8]) -> Result<usize, StorageError> {
+    if !config.pixel_count_is_valid() {
+        return Err(StorageError::InvalidField);
+    }
+    write_record(out, CONFIG_MAGIC, CONFIG_PAYLOAD_LEN, |p| {
+        p[0..2].copy_from_slice(&config.pixel_count.to_le_bytes());
+        p[2] = config.color_order as u8;
+        p[3] = config.data_speed as u8;
+        p[4..6].copy_from_slice(&config.current_limit_ma.to_le_bytes());
+        p[6] = config.wifi_mode as u8;
+        p[7] = config.name.len() as u8;
+        p[8..8 + config.name.len()].copy_from_slice(config.name.as_bytes());
+    })
+}
+
+/// Return the payload of a config record as a fixed-size array.
+fn config_payload(bytes: &[u8]) -> Result<&[u8; CONFIG_PAYLOAD_LEN], StorageError> {
+    read_record(bytes, CONFIG_MAGIC)?
+        .try_into()
+        .map_err(|_| StorageError::BadLength)
+}
+
+fn parse_modes(
+    p: &[u8; CONFIG_PAYLOAD_LEN],
+) -> Result<(ColorOrder, DataSpeed, WifiMode), StorageError> {
+    let order = ColorOrder::from_index(p[2]).ok_or(StorageError::InvalidField)?;
+    let speed = DataSpeed::from_u8(p[3]).ok_or(StorageError::InvalidField)?;
+    let wifi = WifiMode::from_u8(p[6]).ok_or(StorageError::InvalidField)?;
+    Ok((order, speed, wifi))
+}
+
+fn parse_count(p: &[u8; CONFIG_PAYLOAD_LEN]) -> Result<u16, StorageError> {
+    let count = read_u16(p, 0);
+    if usize::from(count) > MAX_PIXELS {
+        return Err(StorageError::InvalidField);
+    }
+    Ok(count)
+}
+
+fn parse_name(p: &[u8; CONFIG_PAYLOAD_LEN]) -> Result<heapless::String<NAME_MAX>, StorageError> {
+    let raw = p[8..].get(..usize::from(p[7]));
+    raw.and_then(|b| core::str::from_utf8(b).ok())
+        .and_then(|s| heapless::String::try_from(s).ok())
+        .ok_or(StorageError::InvalidField)
+}
+
+/// Read a `Config` from `bytes`. The input must hold exactly one record.
+pub fn decode_config(bytes: &[u8]) -> Result<Config, StorageError> {
+    let p = config_payload(bytes)?;
+    let (color_order, data_speed, wifi_mode) = parse_modes(p)?;
+    Ok(Config {
+        pixel_count: parse_count(p)?,
+        color_order,
+        data_speed,
+        current_limit_ma: read_u16(p, 4),
+        wifi_mode,
+        name: parse_name(p)?,
+    })
+}
+
+/// Return the size of an encoded position table with `count` positions.
+pub const fn positions_len(count: usize) -> usize {
+    COUNT_LEN + count * POSITION_LEN + OVERHEAD
+}
+
+/// Write a position table to `out`. Return the number of bytes written.
+pub fn encode_positions(positions: &[PixelPos], out: &mut [u8]) -> Result<usize, StorageError> {
+    if positions.len() > MAX_PIXELS {
+        return Err(StorageError::InvalidField);
+    }
+    let payload_len = positions_len(positions.len()) - OVERHEAD;
+    write_record(out, POSITIONS_MAGIC, payload_len, |p| {
+        p[..COUNT_LEN].copy_from_slice(&(positions.len() as u16).to_le_bytes());
+        for (chunk, pos) in p[COUNT_LEN..]
+            .as_chunks_mut::<POSITION_LEN>()
+            .0
+            .iter_mut()
+            .zip(positions)
+        {
+            chunk[0..2].copy_from_slice(&pos.x.to_le_bytes());
+            chunk[2..4].copy_from_slice(&pos.y.to_le_bytes());
+            chunk[4..6].copy_from_slice(&pos.z.to_le_bytes());
+        }
+    })
+}
+
+/// Return the stored count when the payload size matches it.
+fn positions_count(payload: &[u8]) -> Result<usize, StorageError> {
+    if payload.len() < COUNT_LEN {
+        return Err(StorageError::BadLength);
+    }
+    let count = usize::from(read_u16(payload, 0));
+    if count > MAX_PIXELS {
+        return Err(StorageError::InvalidField);
+    }
+    if payload.len() != COUNT_LEN + count * POSITION_LEN {
+        return Err(StorageError::BadLength);
+    }
+    Ok(count)
+}
+
+/// Read a position table from `bytes` into `out`. Return the number of positions.
+pub fn decode_positions(bytes: &[u8], out: &mut [PixelPos]) -> Result<usize, StorageError> {
+    let payload = read_record(bytes, POSITIONS_MAGIC)?;
+    let count = positions_count(payload)?;
+    let slots = out.get_mut(..count).ok_or(StorageError::BufferTooSmall)?;
+    for (slot, chunk) in slots
+        .iter_mut()
+        .zip(payload[COUNT_LEN..].as_chunks::<POSITION_LEN>().0)
+    {
+        *slot = PixelPos::new(read_i16(chunk, 0), read_i16(chunk, 2), read_i16(chunk, 4));
+    }
+    Ok(count)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    fn sample_config() -> Config {
+        Config {
+            pixel_count: 300,
+            color_order: ColorOrder::Grb,
+            data_speed: DataSpeed::Khz400,
+            current_limit_ma: 1500,
+            wifi_mode: WifiMode::Station,
+            name: heapless::String::try_from("tree").unwrap(),
+        }
+    }
+
+    fn encoded_config() -> ([u8; CONFIG_LEN], usize) {
+        let mut buf = [0u8; CONFIG_LEN];
+        let n = encode_config(&sample_config(), &mut buf).unwrap();
+        (buf, n)
+    }
+
+    fn sample_positions(n: usize) -> heapless::Vec<PixelPos, MAX_PIXELS> {
+        (0..n as i16)
+            .map(|i| PixelPos::new(i, -i, i.wrapping_mul(7)))
+            .collect()
+    }
+
+    /// Fix the CRC of a record after a test changed a byte.
+    fn reseal(buf: &mut [u8]) {
+        let at = buf.len() - CRC_LEN;
+        let crc = crc32(&buf[..at]).to_le_bytes();
+        buf[at..].copy_from_slice(&crc);
+    }
+
+    #[test]
+    fn crc32_matches_the_standard_check_value() {
+        assert_eq!(crc32(b"123456789"), 0xCBF4_3926);
+        assert_eq!(crc32(&[]), 0);
+    }
+
+    #[test]
+    fn config_round_trip() {
+        let (buf, n) = encoded_config();
+        assert_eq!(n, CONFIG_LEN);
+        assert_eq!(decode_config(&buf[..n]), Ok(sample_config()));
+    }
+
+    #[test]
+    fn config_encoding_does_not_depend_on_old_buffer_content() {
+        let (clean, _) = encoded_config();
+        let mut dirty = [0xFFu8; CONFIG_LEN];
+        encode_config(&sample_config(), &mut dirty).unwrap();
+        assert_eq!(dirty, clean);
+    }
+
+    #[test]
+    fn config_with_longest_name_round_trips() {
+        let config = Config {
+            name: heapless::String::try_from("abcdefghijklmnopqrstuvwxyz012345").unwrap(),
+            ..sample_config()
+        };
+        let mut buf = [0u8; CONFIG_LEN];
+        encode_config(&config, &mut buf).unwrap();
+        assert_eq!(decode_config(&buf), Ok(config));
+    }
+
+    #[test]
+    fn config_encode_rejects_small_buffer_and_bad_count() {
+        let mut small = [0u8; CONFIG_LEN - 1];
+        assert_eq!(
+            encode_config(&sample_config(), &mut small),
+            Err(StorageError::BufferTooSmall)
+        );
+        let config = Config {
+            pixel_count: MAX_PIXELS as u16 + 1,
+            ..sample_config()
+        };
+        let mut buf = [0u8; CONFIG_LEN];
+        assert_eq!(
+            encode_config(&config, &mut buf),
+            Err(StorageError::InvalidField)
+        );
+    }
+
+    #[test]
+    fn config_decode_error_cases() {
+        let (good, _) = encoded_config();
+        assert_eq!(decode_config(&[]), Err(StorageError::TooShort));
+        assert_eq!(decode_config(&good[..5]), Err(StorageError::TooShort));
+        let mut bad = good;
+        bad[0] = 0;
+        assert_eq!(decode_config(&bad), Err(StorageError::BadMagic));
+        let mut bad = good;
+        bad[1] = 2;
+        assert_eq!(decode_config(&bad), Err(StorageError::BadVersion));
+        let mut bad = good;
+        bad[10] ^= 1;
+        assert_eq!(decode_config(&bad), Err(StorageError::BadCrc));
+        assert_eq!(
+            decode_config(&good[..CONFIG_LEN - 1]),
+            Err(StorageError::BadCrc)
+        );
+    }
+
+    #[test]
+    fn config_decode_rejects_wrong_length() {
+        let mut buf = [0u8; CONFIG_LEN + 1];
+        let n = write_record(&mut buf, CONFIG_MAGIC, CONFIG_PAYLOAD_LEN + 1, |_| {}).unwrap();
+        assert_eq!(decode_config(&buf[..n]), Err(StorageError::BadLength));
+    }
+
+    #[test]
+    fn config_decode_rejects_invalid_fields() {
+        // Payload offsets: 0 count, 2 order, 3 speed, 6 wifi, 7 name length, 8 name.
+        let cases: [(usize, u8); 5] = [(2, 9), (3, 9), (6, 9), (7, 33), (8, 0xFF)];
+        for (offset, value) in cases {
+            let (mut buf, _) = encoded_config();
+            buf[2 + offset] = value;
+            reseal(&mut buf);
+            assert_eq!(
+                decode_config(&buf),
+                Err(StorageError::InvalidField),
+                "offset {offset}"
+            );
+        }
+        let (mut buf, _) = encoded_config();
+        buf[2..4].copy_from_slice(&(MAX_PIXELS as u16 + 1).to_le_bytes());
+        reseal(&mut buf);
+        assert_eq!(decode_config(&buf), Err(StorageError::InvalidField));
+    }
+
+    #[test]
+    fn positions_round_trip() {
+        let positions = sample_positions(5);
+        let mut buf = [0u8; 64];
+        let n = encode_positions(&positions, &mut buf).unwrap();
+        assert_eq!(n, positions_len(5));
+        let mut out = [PixelPos::default(); 8];
+        assert_eq!(decode_positions(&buf[..n], &mut out), Ok(5));
+        assert_eq!(&out[..5], positions.as_slice());
+    }
+
+    #[test]
+    fn empty_position_table_round_trips() {
+        let mut buf = [0u8; 16];
+        let n = encode_positions(&[], &mut buf).unwrap();
+        assert_eq!(decode_positions(&buf[..n], &mut []), Ok(0));
+    }
+
+    #[test]
+    fn positions_use_little_endian_i16() {
+        let mut buf = [0u8; 16];
+        encode_positions(&[PixelPos::new(-2, 0x0102, 3)], &mut buf).unwrap();
+        assert_eq!(&buf[4..10], &[0xFE, 0xFF, 0x02, 0x01, 0x03, 0x00]);
+    }
+
+    #[test]
+    fn five_hundred_positions_fit_in_3100_bytes() {
+        assert!(positions_len(500) <= 3100);
+        let positions = sample_positions(500);
+        let mut buf = [0u8; 3100];
+        let n = encode_positions(&positions, &mut buf).unwrap();
+        assert_eq!(n, positions_len(500));
+        let mut out = [PixelPos::default(); 500];
+        assert_eq!(decode_positions(&buf[..n], &mut out), Ok(500));
+        assert_eq!(&out[..], positions.as_slice());
+    }
+
+    #[test]
+    fn positions_encode_errors() {
+        let positions = sample_positions(3);
+        let mut small = [0u8; 10];
+        assert_eq!(
+            encode_positions(&positions, &mut small),
+            Err(StorageError::BufferTooSmall)
+        );
+        let too_many = [PixelPos::default(); MAX_PIXELS + 1];
+        let mut buf = [0u8; 8];
+        assert_eq!(
+            encode_positions(&too_many, &mut buf),
+            Err(StorageError::InvalidField)
+        );
+    }
+
+    #[test]
+    fn positions_decode_errors() {
+        let positions = sample_positions(3);
+        let mut buf = [0u8; 32];
+        let n = encode_positions(&positions, &mut buf).unwrap();
+        let mut out = [PixelPos::default(); 2];
+        assert_eq!(
+            decode_positions(&buf[..n], &mut out),
+            Err(StorageError::BufferTooSmall)
+        );
+        let mut out = [PixelPos::default(); 3];
+        assert_eq!(
+            decode_positions(&buf[..4], &mut out),
+            Err(StorageError::TooShort)
+        );
+        let mut bad = buf;
+        bad[0] = CONFIG_MAGIC;
+        assert_eq!(
+            decode_positions(&bad[..n], &mut out),
+            Err(StorageError::BadMagic)
+        );
+        let mut bad = buf;
+        bad[5] ^= 1;
+        assert_eq!(
+            decode_positions(&bad[..n], &mut out),
+            Err(StorageError::BadCrc)
+        );
+    }
+
+    #[test]
+    fn positions_decode_rejects_bad_count() {
+        let mut out = [PixelPos::default(); 4];
+        let mut buf = [0u8; 32];
+        let n = encode_positions(&sample_positions(3), &mut buf).unwrap();
+        buf[2] = 2;
+        reseal(&mut buf[..n]);
+        assert_eq!(
+            decode_positions(&buf[..n], &mut out),
+            Err(StorageError::BadLength)
+        );
+        buf[2..4].copy_from_slice(&(MAX_PIXELS as u16 + 1).to_le_bytes());
+        reseal(&mut buf[..n]);
+        assert_eq!(
+            decode_positions(&buf[..n], &mut out),
+            Err(StorageError::InvalidField)
+        );
+        let mut tiny = [0u8; OVERHEAD];
+        write_record(&mut tiny, POSITIONS_MAGIC, 0, |_| {}).unwrap();
+        assert_eq!(
+            decode_positions(&tiny, &mut out),
+            Err(StorageError::BadLength)
+        );
+    }
+
+    #[test]
+    fn every_single_byte_change_is_detected() {
+        let (good, n) = encoded_config();
+        for i in 0..n {
+            let mut bad = good;
+            bad[i] ^= 0x5A;
+            assert!(decode_config(&bad).is_err(), "config byte {i}");
+        }
+        let mut buf = [0u8; 32];
+        let n = encode_positions(&sample_positions(3), &mut buf).unwrap();
+        let mut out = [PixelPos::default(); 3];
+        for i in 0..n {
+            let mut bad = buf;
+            bad[i] ^= 0x5A;
+            assert!(
+                decode_positions(&bad[..n], &mut out).is_err(),
+                "positions byte {i}"
+            );
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn random_bytes_never_panic(bytes in proptest::collection::vec(any::<u8>(), 0..3200)) {
+            let _ = decode_config(&bytes);
+            let mut out = [PixelPos::default(); MAX_PIXELS];
+            let _ = decode_positions(&bytes, &mut out);
+        }
+
+        #[test]
+        fn random_records_with_valid_crc_never_panic(
+            mut bytes in proptest::collection::vec(any::<u8>(), 6..200),
+            magic in prop_oneof![Just(CONFIG_MAGIC), Just(POSITIONS_MAGIC)],
+        ) {
+            bytes[0] = magic;
+            bytes[1] = VERSION;
+            reseal(&mut bytes);
+            let _ = decode_config(&bytes);
+            let mut out = [PixelPos::default(); MAX_PIXELS];
+            let _ = decode_positions(&bytes, &mut out);
+        }
+
+        #[test]
+        fn random_positions_round_trip(
+            raw in proptest::collection::vec(any::<(i16, i16, i16)>(), 0..=MAX_PIXELS),
+        ) {
+            let positions: heapless::Vec<PixelPos, MAX_PIXELS> =
+                raw.iter().map(|&(x, y, z)| PixelPos::new(x, y, z)).collect();
+            let mut buf = [0u8; positions_len(MAX_PIXELS)];
+            let n = encode_positions(&positions, &mut buf).unwrap();
+            let mut out = [PixelPos::default(); MAX_PIXELS];
+            prop_assert_eq!(decode_positions(&buf[..n], &mut out), Ok(positions.len()));
+            prop_assert_eq!(&out[..positions.len()], positions.as_slice());
+        }
+
+        #[test]
+        fn random_configs_round_trip(
+            count in 0..=MAX_PIXELS as u16,
+            order in 0u8..6,
+            speed in 0u8..2,
+            wifi in 0u8..2,
+            current in any::<u16>(),
+            name in "[a-zA-Z0-9 \u{105}\u{142}]{0,10}",
+        ) {
+            let config = Config {
+                pixel_count: count,
+                color_order: ColorOrder::from_index(order).unwrap(),
+                data_speed: DataSpeed::from_u8(speed).unwrap(),
+                current_limit_ma: current,
+                wifi_mode: WifiMode::from_u8(wifi).unwrap(),
+                name: heapless::String::try_from(name.as_str()).unwrap(),
+            };
+            let mut buf = [0u8; CONFIG_LEN];
+            let n = encode_config(&config, &mut buf).unwrap();
+            prop_assert_eq!(decode_config(&buf[..n]), Ok(config));
+        }
+    }
+}

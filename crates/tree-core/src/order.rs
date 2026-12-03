@@ -24,7 +24,22 @@ const WIRE_INDEX: [[usize; 3]; 6] = [
     [2, 1, 0],
 ];
 
+/// All orders. The position in this array is the stored index.
+const ORDERS: [ColorOrder; 6] = [
+    ColorOrder::Rgb,
+    ColorOrder::Rbg,
+    ColorOrder::Grb,
+    ColorOrder::Gbr,
+    ColorOrder::Brg,
+    ColorOrder::Bgr,
+];
+
 impl ColorOrder {
+    /// Return the order for a stored index, or `None` when the index is not valid.
+    pub fn from_index(index: u8) -> Option<Self> {
+        ORDERS.get(usize::from(index)).copied()
+    }
+
     /// Return the three wire bytes of a colour.
     pub fn wire_bytes(self, c: Rgb) -> [u8; 3] {
         let channels = [c.r, c.g, c.b];
@@ -78,6 +93,15 @@ mod tests {
         let mut out = [0u8; 5];
         assert_eq!(ColorOrder::Rgb.write_frame(&colors, &mut out), 3);
         assert_eq!(out, [1, 2, 3, 0, 0]);
+    }
+
+    #[test]
+    fn from_index_round_trips_and_rejects_bad_index() {
+        for (i, order) in ORDERS.iter().enumerate() {
+            assert_eq!(*order as usize, i);
+            assert_eq!(ColorOrder::from_index(i as u8), Some(*order));
+        }
+        assert_eq!(ColorOrder::from_index(6), None);
     }
 
     #[test]
