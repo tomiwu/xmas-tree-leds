@@ -35,6 +35,12 @@ fn render_500_pixels_does_not_allocate() {
         .collect();
     let mut frame = Frame::new(500).unwrap();
     let params = Params::default();
+    // Make sure that the counter sees an allocation.
+    COUNTING.with(|c| c.set(true));
+    drop(std::hint::black_box(Box::new(1_u32)));
+    COUNTING.with(|c| c.set(false));
+    assert_eq!(ALLOCATIONS.with(Cell::get), 1, "the counter does not work");
+    ALLOCATIONS.with(|n| n.set(0));
     for effect in &EFFECTS {
         COUNTING.with(|c| c.set(true));
         render(&mut frame, &positions, effect.func, 2.5, &params);

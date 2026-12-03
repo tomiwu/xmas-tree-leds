@@ -103,8 +103,8 @@ pub fn render(
     }
 }
 
-/// Return the part of `x` after the decimal point. The result is 0 or more and
-/// less than 1.
+/// Return the part of `x` after the decimal point. The result is 0 to 1. A very
+/// small negative `x` can give exactly 1 because of rounding.
 fn fract(x: f32) -> f32 {
     x - libm::floorf(x)
 }
@@ -396,6 +396,33 @@ mod tests {
             for effect in &EFFECTS {
                 let _ = (effect.func)(Vec3::new(x, y, z), t, &p);
             }
+        }
+    }
+
+    /// Return true when each channel of `c` is between the channels of `a` and `b`.
+    fn between(c: Rgb, a: Rgb, b: Rgb) -> bool {
+        let inside = |v: u8, x: u8, y: u8| x.min(y) <= v && v <= x.max(y);
+        inside(c.r, a.r, b.r) && inside(c.g, a.g, b.g) && inside(c.b, a.b, b.b)
+    }
+
+    proptest! {
+        #[test]
+        fn every_effect_gives_valid_output_for_real_inputs(
+            x in any::<i16>(), y in any::<i16>(), z in any::<i16>(),
+            t in 0.0f32..100_000.0, speed in -10.0f32..10.0, scale in 1.0f32..10_000.0,
+            seed in any::<u32>(),
+        ) {
+            let p = Params { speed, scale, seed, ..params() };
+            let pos = PixelPos::new(x, y, z).to_vec3();
+            prop_assert_eq!(solid(pos, t, &p), A);
+            let s = sparkle(pos, t, &p);
+            prop_assert!(s == A || s == B);
+            for effect in [spiral_chase, rotating_plane, breathe] {
+                prop_assert!(between(effect(pos, t, &p), A, B));
+            }
+            let r = rainbow_height(pos, t, &p);
+            let (lo, hi) = (r.r.min(r.g).min(r.b), r.r.max(r.g).max(r.b));
+            prop_assert_eq!((lo, hi), (0, 255));
         }
     }
 
