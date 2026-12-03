@@ -16,7 +16,7 @@ pub use config::{Config, DataSpeed, NAME_MAX, WifiMode};
 pub use frame::{Frame, FrameError, MAX_PIXELS, PixelPos};
 pub use gamma::GammaTable;
 pub use order::ColorOrder;
-pub use spiral::{Positions, SpiralError, SpiralParams, spiral_positions};
+pub use spiral::{MAX_LENGTH, MAX_TURNS, Positions, SpiralError, SpiralParams, spiral_positions};
 pub use storage::{
     CONFIG_LEN, StorageError, decode_config, decode_positions, encode_config, encode_positions,
     positions_len,

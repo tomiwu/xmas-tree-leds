@@ -12,6 +12,14 @@ use crate::vec3::Vec3;
 /// The number of straight pieces that approximate the wire.
 const STEPS: usize = 4096;
 
+/// The largest number of turns. Each turn then has 64 or more pieces, so the
+/// numeric sum stays accurate.
+pub const MAX_TURNS: f32 = (STEPS / 64) as f32;
+
+/// The largest height or diameter in millimetres. A `PixelPos` field is an
+/// `i16`, so a larger value does not fit.
+pub const MAX_LENGTH: f32 = i16::MAX as f32;
+
 /// The positions of all pixels. Pixel 0 is the first item.
 pub type Positions = heapless::Vec<PixelPos, MAX_PIXELS>;
 
@@ -20,7 +28,8 @@ pub type Positions = heapless::Vec<PixelPos, MAX_PIXELS>;
 pub enum SpiralError {
     /// The pixel count is below 2 or above `MAX_PIXELS`.
     BadCount,
-    /// A length is not a finite number, or it is not positive where it must be.
+    /// A length is not a finite number, it is not positive where it must be,
+    /// it is above `MAX_LENGTH`, or the turns are more than `MAX_TURNS`.
     BadGeometry,
 }
 
@@ -58,10 +67,15 @@ impl SpiralParams {
     }
 
     fn geometry_is_valid(&self) -> bool {
+        self.lengths_are_valid() && self.turns() <= MAX_TURNS
+    }
+
+    fn lengths_are_valid(&self) -> bool {
         is_positive(self.height)
             && is_positive(self.turn_spacing)
             && is_positive(self.base_diameter)
             && is_non_negative(self.top_diameter)
+            && fits_i16(self)
     }
 
     /// Return the point of the wire at height `z`.
@@ -103,6 +117,10 @@ fn is_positive(x: f32) -> bool {
 
 fn is_non_negative(x: f32) -> bool {
     x.is_finite() && x >= 0.0
+}
+
+fn fits_i16(p: &SpiralParams) -> bool {
+    p.height.max(p.base_diameter).max(p.top_diameter) <= MAX_LENGTH
 }
 
 /// A cursor that moves up the wire and finds the height for a wire length.
@@ -315,6 +333,20 @@ mod tests {
     }
 
     #[test]
+    fn the_largest_valid_tree_works() {
+        let p = SpiralParams {
+            height: MAX_LENGTH,
+            base_diameter: MAX_LENGTH,
+            top_diameter: MAX_LENGTH,
+            turn_spacing: MAX_LENGTH / MAX_TURNS,
+            ..tree()
+        };
+        let pos = positions(&p);
+        assert_eq!(pos[0], PixelPos::new(16384, 0, 0));
+        assert!(i32::from(pos[499].z) >= 32766);
+    }
+
+    #[test]
     fn bad_geometry_is_an_error() {
         let bad = [
             SpiralParams {
@@ -339,6 +371,26 @@ mod tests {
             },
             SpiralParams {
                 top_diameter: f32::INFINITY,
+                ..tree()
+            },
+            SpiralParams {
+                height: 40_000.0,
+                ..tree()
+            },
+            SpiralParams {
+                base_diameter: 40_000.0,
+                ..tree()
+            },
+            SpiralParams {
+                top_diameter: 40_000.0,
+                ..tree()
+            },
+            SpiralParams {
+                turn_spacing: 1.0,
+                ..tree()
+            },
+            SpiralParams {
+                turn_spacing: 1e-40,
                 ..tree()
             },
         ];
