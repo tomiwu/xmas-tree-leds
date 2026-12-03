@@ -10,7 +10,10 @@
 //      Local checks run; the fixer gets the log (up to MAX_FIX_ATTEMPTS).
 //   4. Push, open the PR, wait up to CI_WAIT_MINUTES for GitHub Actions. On a CI failure the fixer gets
 //      the failed job logs (up to MAX_FIX_ATTEMPTS). Green CI: squash merge, delete the branch,
-//      post "pr_merged", go on to the next ready issue. CI not green after the fix attempts: no merge, post "ci_failed".
+//      close the issue if it is still open, record it in finishedIssues, post "pr_merged", go on to the next ready issue.
+//      Before a new issue starts, read it again and skip it when it is closed or a loop PR for it is already merged.
+//      "No commits" on an issue that is already done does not post "ci_failed".
+//      CI not green after the fix attempts: no merge, post "ci_failed".
 //   5. No ready issue: post "loop_idle" once, poll every IDLE_POLL_MINUTES.
 //      No open Sandcastle issue: post "done" and stop.
 // Events go to LOOP_WEBHOOK_URL with "Authorization: Bearer LOOP_WEBHOOK_KEY" (orchestrator env only).
@@ -50,6 +53,8 @@ type Ci = "pass" | "fail" | "pending" | "none";
 
 let state = "starting";
 let current: { issue?: number; pr?: string } = {};
+// Issues this process already finished. The picker skips them, so a stale GitHub issue list cannot start the same issue again.
+const finishedIssues = new Set<number>();
 
 function newestLogMtime(): number {
   let newest = 0;
@@ -137,8 +142,38 @@ function isOpen(n: number, cache: Map<number, boolean>): boolean {
 function readyIssues(open: Issue[], skip: Set<number>): Issue[] {
   const cache = new Map<number, boolean>(open.map((i) => [i.number, true]));
   return open
-    .filter((i) => !skip.has(i.number) && blockers(i).every((b) => !isOpen(b, cache)))
+    .filter((i) => !skip.has(i.number) && !finishedIssues.has(i.number) && blockers(i).every((b) => !isOpen(b, cache)))
     .sort((a, b) => priority(a) - priority(b) || a.number - b.number);
+}
+
+function readIssueState(n: number): string {
+  return spawnSync("gh", ["issue", "view", String(n), "--json", "state", "--jq", ".state"], { encoding: "utf8" }).stdout.trim();
+}
+
+// True when a merged PR has a branch name sandcastle/issue-<N>-*.
+function hasMergedLoopPr(n: number): boolean {
+  const r = spawnSync("gh", ["pr", "list", "--state", "merged", "--limit", "200", "--json", "headRefName"], { encoding: "utf8" });
+  if (r.status !== 0) return false;
+  try {
+    const prs: { headRefName: string }[] = JSON.parse(r.stdout || "[]");
+    const prefix = `sandcastle/issue-${n}-`;
+    return prs.some((p) => p.headRefName.startsWith(prefix));
+  } catch { return false; }
+}
+
+// True when this process already finished the issue, the issue is closed, or a loop PR for it is merged.
+function isAlreadyDone(n: number): boolean {
+  return finishedIssues.has(n) || readIssueState(n) === "CLOSED" || hasMergedLoopPr(n);
+}
+
+async function ensureIssueClosed(n: number, prUrl?: string) {
+  for (let i = 0; i < 3; i++) {
+    if (readIssueState(n) === "CLOSED") return;
+    const args = ["issue", "close", String(n)];
+    if (prUrl) args.push("--comment", `Merged in ${prUrl}.`);
+    spawnSync("gh", args, { encoding: "utf8" });
+    if (i < 2) await sleep(1_000);
+  }
 }
 
 function openPrFor(issue: number): Pr | undefined {
@@ -329,10 +364,10 @@ async function mergeGreen(issue: Issue, url: string, branch: string): Promise<bo
     }
     return false;
   }
+  finishedIssues.add(issue.number);
   spawnSync("gh", ["api", "-X", "DELETE", `repos/{owner}/{repo}/git/refs/heads/${branch}`], { encoding: "utf8" });
   spawnSync("git", ["branch", "-D", branch], { encoding: "utf8" });
-  const issueState = spawnSync("gh", ["issue", "view", String(issue.number), "--json", "state", "--jq", ".state"], { encoding: "utf8" }).stdout.trim();
-  if (issueState === "OPEN") spawnSync("gh", ["issue", "close", String(issue.number), "--comment", `Merged in ${url}.`]);
+  await ensureIssueClosed(issue.number, url);
   const key = `pr_merged:${url}`;
   if (!notified()[key]) {
     await post("pr_merged", { issue: issue.number, pr: url });
@@ -345,6 +380,12 @@ async function mergeGreen(issue: Issue, url: string, branch: string): Promise<bo
 // Returns "merged" | "red" | "pending" | "stuck"
 async function work(issue: Issue): Promise<string> {
   current = { issue: issue.number };
+  if (isAlreadyDone(issue.number)) {
+    finishedIssues.add(issue.number);
+    await ensureIssueClosed(issue.number);
+    console.log(`Issue #${issue.number} is already done. Skip.`);
+    return "merged";
+  }
   const existing = openPrFor(issue.number);
   if (existing) {
     current.pr = existing.url;
@@ -362,6 +403,14 @@ async function work(issue: Issue): Promise<string> {
   const branch = `sandcastle/issue-${issue.number}-${Date.now()}`;
   const passed = await implement(issue, branch);
   if (!passed) {
+    if (isAlreadyDone(issue.number)) {
+      finishedIssues.add(issue.number);
+      await ensureIssueClosed(issue.number);
+      spawnSync("git", ["push", "origin", "--delete", branch], { encoding: "utf8" });
+      spawnSync("git", ["branch", "-D", branch], { encoding: "utf8" });
+      console.log(`Issue #${issue.number} is already done (no new commits). Do not post ci_failed.`);
+      return "merged";
+    }
     spawnSync("git", ["push", "-f", "origin", branch]);
     spawnSync("gh", ["issue", "comment", String(issue.number), "--body",
       `Sandcastle: the local checks failed after ${MAX_FIX_ATTEMPTS} fix attempts (or the agent made no commit). Branch: \`${branch}\`. The loop skips this issue.`]);
