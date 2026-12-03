@@ -6,7 +6,7 @@ use crate::vec3::Vec3;
 /// The largest number of pixels that the firmware supports.
 pub const MAX_PIXELS: usize = 1024;
 
-/// The position of one pixel in millimetres. Z is the height. Pixel 0 is at Z = 0.
+/// The position of one pixel in millimetres. The origin is the centre of the tree base. Z is up.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PixelPos {
     pub x: i16,
