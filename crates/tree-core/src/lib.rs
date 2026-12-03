@@ -4,6 +4,7 @@
 
 pub mod color;
 pub mod config;
+pub mod effect;
 pub mod frame;
 pub mod gamma;
 pub mod order;
@@ -13,6 +14,7 @@ pub mod vec3;
 
 pub use color::{Hsv, Rgb, hsv_to_rgb, rgb_to_hsv};
 pub use config::{Config, DataSpeed, NAME_MAX, WifiMode};
+pub use effect::{EFFECTS, Effect, EffectFn, Params, find_effect, render};
 pub use frame::{Frame, FrameError, MAX_PIXELS, PixelPos};
 pub use gamma::GammaTable;
 pub use order::ColorOrder;
