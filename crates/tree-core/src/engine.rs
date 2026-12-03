@@ -1,0 +1,454 @@
+//! The engine: it holds the state and renders one frame for each tick.
+
+use core::fmt;
+
+use crate::color::Rgb;
+use crate::command::{Command, ParseError, Slot};
+use crate::config::Config;
+use crate::effect::{EFFECTS, Effect, Params, find_effect, render};
+use crate::frame::{Frame, FrameError, MAX_PIXELS, PixelPos};
+use crate::ports::{KvStore, PixelSink, StoreError};
+use crate::storage::{CONFIG_LEN, decode_config, encode_config};
+
+/// The key of the saved `Config` in the `KvStore`.
+pub const CONFIG_KEY: &str = "config";
+
+/// The effect cycles in each second at speed 100.
+const MAX_SPEED: f32 = 1.0;
+
+const DEFAULT_SPEED: u8 = 25;
+
+/// The engine wraps the time at this period. At the speed percent `p`, an
+/// effect does `p * MAX_SPEED` cycles in the period. This is a whole number,
+/// thus the wrap gives no jump. A small time keeps the `f32` precision high.
+/// Without the wrap, the time step becomes more than one frame after some days.
+const TIME_WRAP_MS: u64 = 100_000;
+
+/// The state that the `status` command shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Status {
+    pub on: bool,
+    pub effect: &'static str,
+    pub brightness: u8,
+    pub speed: u8,
+    pub color_a: Rgb,
+    pub color_b: Rgb,
+    pub scanning: bool,
+}
+
+fn on_off(flag: bool) -> &'static str {
+    if flag { "on" } else { "off" }
+}
+
+fn hex(c: Rgb) -> impl fmt::Display {
+    struct Hex(Rgb);
+    impl fmt::Display for Hex {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            write!(f, "{:02x}{:02x}{:02x}", self.0.r, self.0.g, self.0.b)
+        }
+    }
+    Hex(c)
+}
+
+impl fmt::Display for Status {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "power={} effect={} brightness={} speed={} a={} b={} scan={}",
+            on_off(self.on),
+            self.effect,
+            self.brightness,
+            self.speed,
+            hex(self.color_a),
+            hex(self.color_b),
+            on_off(self.scanning),
+        )
+    }
+}
+
+/// The answer to a command.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reply {
+    /// The engine did the command.
+    Done,
+    /// The answer to `status`.
+    Status(Status),
+}
+
+/// Return `c` with all channels scaled to `percent` of their value.
+fn scale(c: Rgb, percent: u8) -> Rgb {
+    let part = |v: u8| (u16::from(v) * u16::from(percent) / 100) as u8;
+    Rgb::new(part(c.r), part(c.g), part(c.b))
+}
+
+/// Return the effect time in seconds for `now_ms`, wrapped at `TIME_WRAP_MS`.
+fn effect_seconds(now_ms: u64) -> f32 {
+    (now_ms % TIME_WRAP_MS) as f32 / 1000.0
+}
+
+/// Read the saved `Config`. A missing or damaged record gives the default.
+fn load_config<K: KvStore>(store: &K) -> Config {
+    let mut buf = [0u8; CONFIG_LEN];
+    store
+        .get(CONFIG_KEY, &mut buf)
+        .and_then(|len| buf.get(..len))
+        .and_then(|bytes| decode_config(bytes).ok())
+        .unwrap_or_default()
+}
+
+/// The engine holds the state of the tree and the ports.
+pub struct Engine<S: PixelSink, K: KvStore> {
+    sink: S,
+    store: K,
+    config: Config,
+    positions: heapless::Vec<PixelPos, MAX_PIXELS>,
+    frame: Frame,
+    effect: &'static Effect,
+    params: Params,
+    on: bool,
+    brightness: u8,
+    speed: u8,
+    scanning: bool,
+}
+
+impl<S: PixelSink, K: KvStore> Engine<S, K> {
+    /// Make an engine. It loads the `Config` from `store`. It uses at most
+    /// `MAX_PIXELS` of `positions`.
+    pub fn new(sink: S, store: K, positions: &[PixelPos]) -> Self {
+        let config = load_config(&store);
+        let frame = Frame::new(usize::from(config.pixel_count)).unwrap_or_default();
+        let mut engine = Self {
+            sink,
+            store,
+            config,
+            positions: heapless::Vec::new(),
+            frame,
+            effect: &EFFECTS[0],
+            params: Params::default(),
+            on: true,
+            brightness: 100,
+            speed: DEFAULT_SPEED,
+            scanning: false,
+        };
+        engine
+            .positions
+            .extend(positions.iter().copied().take(MAX_PIXELS));
+        engine.set_speed(DEFAULT_SPEED);
+        engine
+    }
+
+    /// Return the current `Config`.
+    pub fn config(&self) -> &Config {
+        &self.config
+    }
+
+    /// Use a new `Config`. The frame gets the new pixel count.
+    pub fn set_config(&mut self, config: Config) -> Result<(), FrameError> {
+        self.frame = Frame::new(usize::from(config.pixel_count))?;
+        self.config = config;
+        Ok(())
+    }
+
+    /// Save the current `Config` in the `KvStore`.
+    pub fn save_config(&mut self) -> Result<(), StoreError> {
+        let mut buf = [0u8; CONFIG_LEN];
+        let len = encode_config(&self.config, &mut buf).map_err(|_| StoreError::Io)?;
+        self.store.set(CONFIG_KEY, &buf[..len])
+    }
+
+    /// Return the sink. Tests use it to read the frames.
+    pub fn sink(&self) -> &S {
+        &self.sink
+    }
+
+    /// Return the state for the `status` command.
+    pub fn status(&self) -> Status {
+        Status {
+            on: self.on,
+            effect: self.effect.name,
+            brightness: self.brightness,
+            speed: self.speed,
+            color_a: self.params.color_a,
+            color_b: self.params.color_b,
+            scanning: self.scanning,
+        }
+    }
+
+    fn set_speed(&mut self, percent: u8) {
+        self.speed = percent.min(100);
+        self.params.speed = f32::from(self.speed) / 100.0 * MAX_SPEED;
+    }
+
+    fn set_color(&mut self, slot: Slot, color: Rgb) {
+        match slot {
+            Slot::A => self.params.color_a = color,
+            Slot::B => self.params.color_b = color,
+        }
+    }
+
+    fn set_effect(&mut self, name: &str) -> Result<(), ParseError> {
+        self.effect = find_effect(name).ok_or(ParseError::UnknownEffect)?;
+        Ok(())
+    }
+
+    /// Do one command. Return the reply.
+    pub fn execute(&mut self, command: Command) -> Result<Reply, ParseError> {
+        if command == Command::Status {
+            return Ok(Reply::Status(self.status()));
+        }
+        self.apply(command)?;
+        Ok(Reply::Done)
+    }
+
+    fn apply(&mut self, command: Command) -> Result<(), ParseError> {
+        if let Command::Effect(name) = command {
+            return self.set_effect(name);
+        }
+        self.apply_value(command);
+        Ok(())
+    }
+
+    fn apply_value(&mut self, command: Command) {
+        match command {
+            Command::Brightness(p) => self.brightness = p.min(100),
+            Command::Speed(p) => self.set_speed(p),
+            Command::Color(slot, color) => self.set_color(slot, color),
+            other => self.apply_flag(other),
+        }
+    }
+
+    fn apply_flag(&mut self, command: Command) {
+        match command {
+            Command::On => self.on = true,
+            Command::Off => self.on = false,
+            Command::ScanStart => self.scanning = true,
+            Command::ScanStop => self.scanning = false,
+            _ => {}
+        }
+    }
+
+    /// Parse one line of text and do the command.
+    pub fn execute_line(&mut self, line: &str) -> Result<Reply, ParseError> {
+        self.execute(crate::command::parse(line)?)
+    }
+
+    /// Render one frame for the time `now_ms` and send it to the sink.
+    pub fn tick(&mut self, now_ms: u64) {
+        if self.on {
+            render(
+                &mut self.frame,
+                &self.positions,
+                self.effect.func,
+                effect_seconds(now_ms),
+                &self.params,
+            );
+            for pixel in self.frame.pixels_mut() {
+                *pixel = scale(*pixel, self.brightness);
+            }
+        } else {
+            self.frame.fill(Rgb::BLACK);
+        }
+        self.sink.write_frame(&self.frame);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::{FakeSink, FakeStore};
+    use proptest::prelude::*;
+
+    fn positions() -> [PixelPos; 3] {
+        [
+            PixelPos::new(0, 0, 0),
+            PixelPos::new(0, 0, 500),
+            PixelPos::new(0, 0, 900),
+        ]
+    }
+
+    fn engine() -> Engine<FakeSink, FakeStore> {
+        let mut engine = Engine::new(FakeSink::default(), FakeStore::default(), &positions());
+        let config = Config {
+            pixel_count: 3,
+            ..Config::default()
+        };
+        engine.set_config(config).unwrap();
+        engine
+    }
+
+    fn last_frame(engine: &Engine<FakeSink, FakeStore>) -> &[Rgb] {
+        engine.sink().frames.last().unwrap().pixels()
+    }
+
+    #[test]
+    fn changing_the_effect_changes_the_frame() {
+        let mut engine = engine();
+        engine.execute_line("color a ff0000").unwrap();
+        engine.tick(0);
+        assert_eq!(last_frame(&engine), [Rgb::new(255, 0, 0); 3]);
+        engine.execute_line("effect rainbow_height").unwrap();
+        engine.tick(0);
+        let rainbow = last_frame(&engine).to_vec();
+        assert_eq!(rainbow[0], Rgb::new(255, 0, 0));
+        assert_ne!(rainbow[1], rainbow[0]);
+        assert_eq!(engine.sink().frames.len(), 2);
+    }
+
+    #[test]
+    fn brightness_scales_and_off_gives_black() {
+        let mut engine = engine();
+        engine.execute_line("brightness 50").unwrap();
+        engine.tick(0);
+        assert_eq!(last_frame(&engine), [Rgb::new(127, 127, 127); 3]);
+        engine.execute_line("off").unwrap();
+        engine.tick(10);
+        assert_eq!(last_frame(&engine), [Rgb::BLACK; 3]);
+        engine.execute_line("on").unwrap();
+        engine.tick(20);
+        assert_eq!(last_frame(&engine)[0], Rgb::new(127, 127, 127));
+    }
+
+    #[test]
+    fn speed_changes_the_time_scale() {
+        let mut engine = engine();
+        engine.execute_line("effect rainbow_height").unwrap();
+        engine.execute_line("speed 0").unwrap();
+        engine.tick(0);
+        engine.tick(5000);
+        assert_eq!(engine.sink().frames[0], engine.sink().frames[1]);
+        engine.execute_line("speed 100").unwrap();
+        engine.tick(250);
+        assert_ne!(engine.sink().frames[2], engine.sink().frames[0]);
+    }
+
+    #[test]
+    fn time_wrap_gives_no_jump() {
+        let mut engine = engine();
+        engine.execute_line("effect breathe").unwrap();
+        engine.execute_line("speed 37").unwrap();
+        engine.tick(1234);
+        engine.tick(1234 + 7 * TIME_WRAP_MS);
+        let frames = &engine.sink().frames;
+        assert_eq!(frames[0], frames[1]);
+    }
+
+    #[test]
+    fn frames_still_change_after_thirty_days() {
+        let mut engine = engine();
+        engine.execute_line("effect rainbow_height").unwrap();
+        engine.execute_line("speed 100").unwrap();
+        let start = 30 * 24 * 3600 * 1000;
+        engine.tick(start);
+        engine.tick(start + 20);
+        let frames = &engine.sink().frames;
+        assert_ne!(frames[0], frames[1]);
+    }
+
+    #[test]
+    fn status_shows_the_state() {
+        let mut engine = engine();
+        for line in [
+            "effect breathe",
+            "speed 40",
+            "brightness 70",
+            "color b 00ff10",
+            "scan start",
+        ] {
+            assert_eq!(engine.execute_line(line), Ok(Reply::Done));
+        }
+        let Ok(Reply::Status(status)) = engine.execute_line("status") else {
+            panic!("no status");
+        };
+        assert_eq!(
+            std::format!("{status}"),
+            "power=on effect=breathe brightness=70 speed=40 a=ffffff b=00ff10 scan=on"
+        );
+        engine.execute_line("scan stop").unwrap();
+        engine.execute_line("off").unwrap();
+        assert!(!engine.status().scanning && !engine.status().on);
+    }
+
+    #[test]
+    fn bad_line_and_unknown_effect_give_errors() {
+        let mut engine = engine();
+        assert_eq!(
+            engine.execute_line("dance"),
+            Err(ParseError::UnknownCommand)
+        );
+        assert_eq!(
+            engine.execute(Command::Effect("fire")),
+            Err(ParseError::UnknownEffect)
+        );
+        assert_eq!(engine.status().effect, "solid");
+    }
+
+    #[test]
+    fn a_flag_change_ignores_other_commands() {
+        let mut engine = engine();
+        let before = engine.status();
+        engine.apply_flag(Command::Status);
+        assert_eq!(engine.status(), before);
+    }
+
+    #[test]
+    fn out_of_range_values_are_clamped() {
+        let mut engine = engine();
+        engine.execute(Command::Brightness(200)).unwrap();
+        engine.execute(Command::Speed(200)).unwrap();
+        assert_eq!(
+            (engine.status().brightness, engine.status().speed),
+            (100, 100)
+        );
+    }
+
+    #[test]
+    fn config_is_saved_and_loaded() {
+        let mut engine = engine();
+        engine.save_config().unwrap();
+        let store = FakeStore {
+            entries: engine.store.entries.clone(),
+            fail: false,
+        };
+        let loaded = Engine::new(FakeSink::default(), store, &positions());
+        assert_eq!(loaded.config(), engine.config());
+        assert_eq!(loaded.config().pixel_count, 3);
+    }
+
+    #[test]
+    fn damaged_or_missing_config_gives_the_default() {
+        let mut store = FakeStore::default();
+        store.entries.insert(CONFIG_KEY.into(), std::vec![1, 2, 3]);
+        let engine = Engine::new(FakeSink::default(), store, &[]);
+        assert_eq!(engine.config(), &Config::default());
+    }
+
+    #[test]
+    fn save_errors_come_from_the_store_and_the_config() {
+        let mut engine = engine();
+        engine.store.fail = true;
+        assert_eq!(engine.save_config(), Err(StoreError::Io));
+        engine.config.pixel_count = MAX_PIXELS as u16 + 1;
+        assert_eq!(engine.save_config(), Err(StoreError::Io));
+        let big = Config {
+            pixel_count: MAX_PIXELS as u16 + 1,
+            ..Config::default()
+        };
+        assert_eq!(engine.set_config(big), Err(FrameError::TooManyPixels));
+    }
+
+    #[test]
+    fn more_positions_than_the_maximum_are_cut() {
+        let many = std::vec![PixelPos::default(); MAX_PIXELS + 5];
+        let engine = Engine::new(FakeSink::default(), FakeStore::default(), &many);
+        assert_eq!(engine.positions.len(), MAX_PIXELS);
+    }
+
+    proptest! {
+        #[test]
+        fn random_lines_do_not_panic(line in "\\PC{0,40}", now in any::<u64>()) {
+            let mut engine = engine();
+            let _ = engine.execute_line(&line);
+            engine.tick(now);
+        }
+    }
+}
