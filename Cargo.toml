@@ -1,0 +1,23 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/tree-core",
+    "crates/tree-mapping",
+    "crates/tree-web",
+    "tools/mock-server",
+    "tools/qr",
+]
+exclude = ["firmware"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT"
+publish = false
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"

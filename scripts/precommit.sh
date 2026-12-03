@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# Run the five checks from CLAUDE.md. Stop at the first error.
+# Do not skip a step when a tool is missing: stop and name the tool.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT"
+
+require_tool() {
+    if ! command -v "$1" >/dev/null 2>&1; then
+        echo "error: required tool '$1' is not installed" >&2
+        exit 1
+    fi
+}
+
+require_cargo_subcommand() {
+    if ! cargo "$1" --version >/dev/null 2>&1; then
+        echo "error: required tool 'cargo-$1' is not installed" >&2
+        exit 1
+    fi
+}
+
+require_tool cargo
+require_tool rustfmt
+require_tool gzip
+require_tool wasm-bindgen
+require_cargo_subcommand clippy
+require_cargo_subcommand llvm-cov
+
+if ! rustup target list --installed 2>/dev/null | grep -qx wasm32-unknown-unknown; then
+    echo "error: required Rust target 'wasm32-unknown-unknown' is not installed" >&2
+    exit 1
+fi
+
+echo "==> 1/5 fmt"
+cargo fmt --all --check
+
+echo "==> 2/5 clippy"
+cargo clippy --workspace --all-targets -- -D warnings
+
+echo "==> 3/5 test"
+cargo test --workspace
+
+echo "==> 4/5 coverage"
+cargo llvm-cov --package tree-core --package tree-mapping --fail-under-lines 85
+
+echo "==> 5/5 wasm"
+scripts/wasm-size.sh
+
+echo "All checks passed."
