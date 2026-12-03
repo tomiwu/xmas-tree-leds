@@ -59,7 +59,8 @@ fn crc32(data: &[u8]) -> u32 {
     !crc
 }
 
-/// Write a record to `out`. `fill` writes the payload. Return the record size.
+/// Write a record to `out`. The payload starts as zeros. `fill` writes the payload.
+/// Return the record size.
 fn write_record(
     out: &mut [u8],
     magic: u8,
@@ -71,19 +72,21 @@ fn write_record(
     let (body, crc) = record.split_at_mut(total - CRC_LEN);
     body[0] = magic;
     body[1] = VERSION;
+    body[2..].fill(0);
     fill(&mut body[2..]);
     crc.copy_from_slice(&crc32(body).to_le_bytes());
     Ok(total)
 }
 
 /// Check the magic byte and the version.
-fn check_header(bytes: &[u8], magic: u8) -> Result<(), StorageError> {
-    match bytes {
-        [] | [_] => Err(StorageError::TooShort),
-        [m, ..] if *m != magic => Err(StorageError::BadMagic),
-        [_, v, ..] if *v != VERSION => Err(StorageError::BadVersion),
-        _ => Ok(()),
+fn check_header(header: [u8; 2], magic: u8) -> Result<(), StorageError> {
+    if header[0] != magic {
+        return Err(StorageError::BadMagic);
     }
+    if header[1] != VERSION {
+        return Err(StorageError::BadVersion);
+    }
+    Ok(())
 }
 
 /// Check a record and return its payload.
@@ -91,7 +94,7 @@ fn read_record(bytes: &[u8], magic: u8) -> Result<&[u8], StorageError> {
     if bytes.len() < OVERHEAD {
         return Err(StorageError::TooShort);
     }
-    check_header(bytes, magic)?;
+    check_header([bytes[0], bytes[1]], magic)?;
     let (body, crc) = bytes.split_at(bytes.len() - CRC_LEN);
     if crc != crc32(body).to_le_bytes() {
         return Err(StorageError::BadCrc);
@@ -269,6 +272,14 @@ mod tests {
         let (buf, n) = encoded_config();
         assert_eq!(n, CONFIG_LEN);
         assert_eq!(decode_config(&buf[..n]), Ok(sample_config()));
+    }
+
+    #[test]
+    fn config_encoding_does_not_depend_on_old_buffer_content() {
+        let (clean, _) = encoded_config();
+        let mut dirty = [0xFFu8; CONFIG_LEN];
+        encode_config(&sample_config(), &mut dirty).unwrap();
+        assert_eq!(dirty, clean);
     }
 
     #[test]
