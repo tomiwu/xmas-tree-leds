@@ -2,22 +2,33 @@
 
 #![no_std]
 
+#[cfg(any(test, feature = "std"))]
+extern crate std;
+
 pub mod color;
+pub mod command;
 pub mod config;
 pub mod effect;
+pub mod engine;
 pub mod frame;
 pub mod gamma;
 pub mod order;
+pub mod ports;
 pub mod spiral;
 pub mod storage;
+#[cfg(any(test, feature = "std"))]
+pub mod testing;
 pub mod vec3;
 
 pub use color::{Hsv, Rgb, hsv_to_rgb, rgb_to_hsv};
+pub use command::{Command, ParseError, Slot, parse};
 pub use config::{Config, DataSpeed, NAME_MAX, WifiMode};
 pub use effect::{EFFECTS, Effect, EffectFn, Params, find_effect, render};
+pub use engine::{CONFIG_KEY, Engine, Reply, Status};
 pub use frame::{Frame, FrameError, MAX_PIXELS, PixelPos};
 pub use gamma::GammaTable;
 pub use order::ColorOrder;
+pub use ports::{Clock, KvStore, PixelSink, StoreError};
 pub use spiral::{MAX_LENGTH, MAX_TURNS, Positions, SpiralError, SpiralParams, spiral_positions};
 pub use storage::{
     CONFIG_LEN, StorageError, decode_config, decode_positions, encode_config, encode_positions,
