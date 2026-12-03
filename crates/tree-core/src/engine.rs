@@ -18,6 +18,12 @@ const MAX_SPEED: f32 = 1.0;
 
 const DEFAULT_SPEED: u8 = 25;
 
+/// The engine wraps the time at this period. At the speed percent `p`, an
+/// effect does `p * MAX_SPEED` cycles in the period. This is a whole number,
+/// thus the wrap gives no jump. A small time keeps the `f32` precision high.
+/// Without the wrap, the time step becomes more than one frame after some days.
+const TIME_WRAP_MS: u64 = 100_000;
+
 /// The state that the `status` command shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Status {
@@ -73,6 +79,11 @@ pub enum Reply {
 fn scale(c: Rgb, percent: u8) -> Rgb {
     let part = |v: u8| (u16::from(v) * u16::from(percent) / 100) as u8;
     Rgb::new(part(c.r), part(c.g), part(c.b))
+}
+
+/// Return the effect time in seconds for `now_ms`, wrapped at `TIME_WRAP_MS`.
+fn effect_seconds(now_ms: u64) -> f32 {
+    (now_ms % TIME_WRAP_MS) as f32 / 1000.0
 }
 
 /// Read the saved `Config`. A missing or damaged record gives the default.
@@ -224,12 +235,11 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
     /// Render one frame for the time `now_ms` and send it to the sink.
     pub fn tick(&mut self, now_ms: u64) {
         if self.on {
-            let t = now_ms as f32 / 1000.0;
             render(
                 &mut self.frame,
                 &self.positions,
                 self.effect.func,
-                t,
+                effect_seconds(now_ms),
                 &self.params,
             );
             for pixel in self.frame.pixels_mut() {
@@ -309,6 +319,29 @@ mod tests {
         engine.execute_line("speed 100").unwrap();
         engine.tick(250);
         assert_ne!(engine.sink().frames[2], engine.sink().frames[0]);
+    }
+
+    #[test]
+    fn time_wrap_gives_no_jump() {
+        let mut engine = engine();
+        engine.execute_line("effect breathe").unwrap();
+        engine.execute_line("speed 37").unwrap();
+        engine.tick(1234);
+        engine.tick(1234 + 7 * TIME_WRAP_MS);
+        let frames = &engine.sink().frames;
+        assert_eq!(frames[0], frames[1]);
+    }
+
+    #[test]
+    fn frames_still_change_after_thirty_days() {
+        let mut engine = engine();
+        engine.execute_line("effect rainbow_height").unwrap();
+        engine.execute_line("speed 100").unwrap();
+        let start = 30 * 24 * 3600 * 1000;
+        engine.tick(start);
+        engine.tick(start + 20);
+        let frames = &engine.sink().frames;
+        assert_ne!(frames[0], frames[1]);
     }
 
     #[test]

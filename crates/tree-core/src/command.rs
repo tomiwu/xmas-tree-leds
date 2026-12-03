@@ -1,5 +1,6 @@
 //! The text command language. The page, the bot and the tests use this parser.
 
+use core::num::{IntErrorKind, ParseIntError};
 use core::str::SplitWhitespace;
 
 use crate::color::Rgb;
@@ -42,7 +43,7 @@ pub enum ParseError {
     ExtraArgument,
     /// A word is not a whole number.
     BadNumber,
-    /// A number is above 100.
+    /// A whole number is above 100.
     OutOfRange,
     /// The effect name is not in `EFFECTS`.
     UnknownEffect,
@@ -105,11 +106,19 @@ fn parse_effect(name: &str) -> Result<Command, ParseError> {
 }
 
 fn parse_percent(word: &str) -> Result<u8, ParseError> {
-    let value: u32 = word.parse().map_err(|_| ParseError::BadNumber)?;
+    let value: u32 = word.parse().map_err(number_error)?;
     u8::try_from(value)
         .ok()
         .filter(|v| *v <= 100)
         .ok_or(ParseError::OutOfRange)
+}
+
+/// A number that is too large for `u32` is out of range. Other errors are bad numbers.
+fn number_error(error: ParseIntError) -> ParseError {
+    match error.kind() {
+        IntErrorKind::PosOverflow => ParseError::OutOfRange,
+        _ => ParseError::BadNumber,
+    }
 }
 
 fn parse_color(words: &mut Words) -> Result<Command, ParseError> {
@@ -186,7 +195,12 @@ mod tests {
             ("speed 5 6", ParseError::ExtraArgument),
             ("brightness x", ParseError::BadNumber),
             ("brightness -1", ParseError::BadNumber),
-            ("speed 99999999999", ParseError::BadNumber),
+            ("speed 99999999999", ParseError::OutOfRange),
+            ("brightness", ParseError::MissingArgument),
+            ("speed", ParseError::MissingArgument),
+            ("scan", ParseError::MissingArgument),
+            ("color", ParseError::MissingArgument),
+            ("status now", ParseError::ExtraArgument),
             ("brightness 101", ParseError::OutOfRange),
             ("speed 300", ParseError::OutOfRange),
             ("effect fire", ParseError::UnknownEffect),
