@@ -2,17 +2,14 @@
 
 #![no_std]
 
-/// Return the name of this crate.
-pub fn crate_name() -> &'static str {
-    "tree-core"
-}
+pub mod color;
+pub mod frame;
+pub mod gamma;
+pub mod order;
+pub mod vec3;
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn crate_name_is_tree_core() {
-        assert_eq!(crate_name(), "tree-core");
-    }
-}
+pub use color::{Hsv, Rgb, hsv_to_rgb, rgb_to_hsv};
+pub use frame::{Frame, FrameError, MAX_PIXELS, PixelPos};
+pub use gamma::GammaTable;
+pub use order::ColorOrder;
+pub use vec3::Vec3;
