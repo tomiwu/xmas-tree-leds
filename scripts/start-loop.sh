@@ -50,7 +50,7 @@ cd "$DIR"
 mkdir -p .sandcastle/logs
 image_runnable() {
   podman image inspect "$IMAGE" >/dev/null 2>&1 &&
-    podman run --rm --entrypoint sh "$IMAGE" -c "command -v claude && command -v cargo-llvm-cov && command -v wasm-bindgen" >/dev/null 2>&1
+    podman run --rm --entrypoint sh "$IMAGE" -c "command -v claude && command -v cargo-llvm-cov && command -v wasm-bindgen && command -v cargo-crap" >/dev/null 2>&1
 }
 if ! image_runnable; then
   free_gb=$(df -BG --output=avail "$DIR" | tail -1 | tr -dc '0-9')
