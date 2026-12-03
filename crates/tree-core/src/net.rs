@@ -68,10 +68,19 @@ fn parse_hotspot_password(password: &str) -> Option<HotspotPassword> {
 }
 
 /// The SSID and the password of the home Wi-Fi.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// The `Debug` output does not show the password, so a log cannot show it.
+#[derive(Clone, PartialEq, Eq)]
 pub struct Credentials {
     ssid: String<SSID_MAX>,
     password: String<PASSWORD_MAX>,
+}
+
+impl core::fmt::Debug for Credentials {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("Credentials")
+            .field("ssid", &self.ssid)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Credentials {
@@ -444,11 +453,32 @@ mod tests {
 
     #[test]
     fn new_credentials_start_the_station_from_every_state() {
+        let other = Credentials::new("other", "other-pass").unwrap();
         let mut wifi = FakeWifi::default();
-        let mut manager = WifiManager::start(None, 0, &mut wifi);
-        manager.set_credentials(credentials(), 5_000, &mut wifi);
-        assert_eq!(manager.state(), WifiState::Connecting { since_ms: 5_000 });
-        assert_eq!(wifi.calls.last(), Some(&WifiCall::Station(credentials())));
+        let no_credentials = WifiManager::start(None, 0, &mut wifi);
+        let connecting = started(&mut wifi);
+        let mut connected = started(&mut wifi);
+        wifi.connected = true;
+        connected.tick(2_000, &mut wifi);
+        wifi.connected = false;
+        let hotspot = in_hotspot(&mut wifi);
+        let managers = [no_credentials, connecting, connected, hotspot];
+        let states = managers.each_ref().map(WifiManager::state);
+        assert!(matches!(states[2], WifiState::Connected));
+        assert!(matches!(states[3], WifiState::Hotspot { .. }));
+        for mut manager in managers {
+            wifi.calls.clear();
+            manager.set_credentials(other.clone(), 500_000, &mut wifi);
+            assert_eq!(manager.state(), WifiState::Connecting { since_ms: 500_000 });
+            assert_eq!(wifi.calls, [WifiCall::Station(other.clone())]);
+        }
+    }
+
+    #[test]
+    fn credentials_debug_hides_the_password() {
+        let text = std::format!("{:?}", credentials());
+        assert!(text.contains("home"), "{text}");
+        assert!(!text.contains("secret-pass"), "{text}");
     }
 
     #[test]

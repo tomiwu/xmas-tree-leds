@@ -100,7 +100,8 @@ impl WifiControl for EspWifiControl {
     }
 
     fn is_station_connected(&self) -> bool {
-        self.wifi.is_connected().unwrap_or(false)
+        // `is_up` checks the link and the IP address. `is_connected` checks only the link.
+        self.wifi.is_up().unwrap_or(false)
     }
 
     fn hotspot_client_count(&self) -> usize {
