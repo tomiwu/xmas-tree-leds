@@ -30,6 +30,9 @@ jobs:
           toolchain: ${{ env.RUST_VERSION }}
           components: rustfmt
       - run: cargo fmt --all --check
+      # `firmware` is outside the workspace, so `cargo fmt --all` does not check it.
+      # rustfmt follows the `mod` items from `main.rs`.
+      - run: rustfmt --edition 2024 --check firmware/build.rs firmware/src/main.rs
 
   clippy:
     name: clippy

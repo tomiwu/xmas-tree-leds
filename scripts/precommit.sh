@@ -34,6 +34,8 @@ fi
 
 echo "==> 1/5 fmt"
 cargo fmt --all --check
+# `firmware` is outside the workspace, so `cargo fmt --all` does not check it.
+rustfmt --edition 2024 --check firmware/build.rs firmware/src/main.rs
 
 echo "==> 2/5 clippy"
 cargo clippy --workspace --all-targets -- -D warnings
