@@ -1,0 +1,11 @@
+/target
+firmware/target
+firmware/.embuild
+.embuild
+.env
+*.svg.local
+.sandcastle/.env
+.sandcastle/worktrees
+.sandcastle/logs
+dist
+pkg
