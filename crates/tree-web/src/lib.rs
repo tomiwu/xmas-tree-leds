@@ -2,6 +2,8 @@
 
 pub mod preview;
 pub mod projection;
+pub mod scan;
 
 pub use preview::Preview;
 pub use projection::{Camera, Dot};
+pub use scan::Scanner;

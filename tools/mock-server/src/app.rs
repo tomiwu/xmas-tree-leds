@@ -13,6 +13,8 @@ const APP_JS: &str = include_str!("../../../web/app.js");
 const PHONE_TEST_HTML: &str = include_str!("phone-test.html");
 const PREVIEW_HTML: &str = include_str!("../../../web/preview.html");
 const PREVIEW_JS: &str = include_str!("../../../web/preview.js");
+const MAPPING_HTML: &str = include_str!("../../../web/mapping.html");
+const MAPPING_JS: &str = include_str!("../../../web/mapping.js");
 
 /// The folder with the WASM files. `scripts/wasm-size.sh` builds them.
 const PKG_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/wasm-pkg");
@@ -115,10 +117,12 @@ fn read_pkg(dir: &Path, path: &str) -> Answer {
 }
 
 /// The pages that only this server has. They are not in `tree_core::api`.
-const EXTRA_PAGES: [(&str, &str, &str); 3] = [
+const EXTRA_PAGES: [(&str, &str, &str); 5] = [
     ("/phone-test", HTML, PHONE_TEST_HTML),
     ("/preview", HTML, PREVIEW_HTML),
     ("/preview.js", JS, PREVIEW_JS),
+    ("/mapping", HTML, MAPPING_HTML),
+    ("/mapping.js", JS, MAPPING_JS),
 ];
 
 /// Answer for a page that only this server has. Other requests give `None`.
@@ -159,7 +163,7 @@ impl App {
 
     /// Answer one request. `now_ms` is the time since the start of the server.
     /// The engine renders one frame first, so each answer has a fresh frame.
-    /// The routes are in `tree_core::api`. This server adds `/phone-test`, the preview and `/pkg`.
+    /// The routes are in `tree_core::api`. This server adds `/phone-test`, the preview, the mapping page and `/pkg`.
     pub fn handle(&mut self, now_ms: u64, method: &Method, url: &str, body: &[u8]) -> Answer {
         self.engine.tick(now_ms);
         if let Some(answer) = extra_answer(method, url.split('?').next().unwrap_or_default()) {
@@ -384,6 +388,17 @@ mod tests {
         let script = get(&mut app, "/preview.js");
         assert_eq!((script.status, script.content_type), (200, JS));
         assert!(text(&script).contains("/api/map"));
+    }
+
+    #[test]
+    fn mapping_page_and_script_are_served() {
+        let mut app = App::new();
+        let page = get(&mut app, "/mapping");
+        assert_eq!((page.status, page.content_type), (200, HTML));
+        assert!(text(&page).contains(r#"accept="video/*" capture"#));
+        let script = get(&mut app, "/mapping.js");
+        assert_eq!((script.status, script.content_type), (200, JS));
+        assert!(text(&script).contains("requestVideoFrameCallback"));
     }
 
     #[test]

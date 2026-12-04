@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Choinka mapping</title>
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<header>
+  <h1>Read a scan video</h1>
+  <p id="status" class="status" aria-live="polite">Choose the video of the scan.</p>
+</header>
+<main>
+  <section>
+    <label>Pixels <input id="pixels" type="number" min="2" max="1024" value="500" inputmode="numeric"></label>
+    <label>Slot time (ms) <input id="slot" type="number" min="30" max="2000" value="120" inputmode="numeric"></label>
+    <label class="big">Record or choose a video
+      <input id="video" type="file" accept="video/*" capture>
+    </label>
+    <progress id="progress" max="1" value="0"></progress>
+    <p>Pixels found: <output id="found">0</output></p>
+    <button id="live" type="button" hidden>Use the live camera</button>
+    <canvas id="frame" hidden></canvas>
+  </section>
+  <p><a href="/">Back to the controls</a></p>
+</main>
+<script type="module">
+import { readVideo, startLive, countFound } from "/mapping.js";
+
+const $ = (id) => document.getElementById(id);
+const plan = () => ({ pixels: Number($("pixels").value), slotMs: Number($("slot").value) });
+
+function show(points) {
+  $("found").textContent = countFound(points) + " of " + plan().pixels;
+  $("status").textContent = "Done.";
+}
+
+function progress(part, frames) {
+  $("progress").value = part;
+  $("status").textContent = "Reading the video: " + frames + " frames.";
+}
+
+$("video").addEventListener("change", async (event) => {
+  try {
+    show(await readVideo(event.target.files[0], plan(), progress, $("frame")));
+  } catch (error) {
+    $("status").textContent = error.message;
+  }
+});
+
+if (window.isSecureContext && navigator.mediaDevices) {
+  let live = null;
+  $("live").hidden = false;
+  $("live").addEventListener("click", async () => {
+    try {
+      if (live) {
+        $("live").textContent = "Use the live camera";
+        show(await live.stop());
+        live = null;
+      } else {
+        live = await startLive(plan(), progress, $("frame"));
+        $("live").textContent = "Stop and read";
+      }
+    } catch (error) {
+      $("status").textContent = error.message;
+    }
+  });
+}
+</script>
+</body>
+</html>
