@@ -3,7 +3,7 @@
 //! The `KvStore` holds the map as one record from `storage`. A missing or damaged
 //! record gives the computed spiral.
 
-use crate::frame::{MAX_PIXELS, PixelPos};
+use crate::frame::MAX_PIXELS;
 use crate::ports::{KvStore, StoreError};
 use crate::spiral::{Positions, SpiralParams, spiral_positions};
 use crate::storage::decode_positions;
@@ -11,7 +11,8 @@ use crate::storage::decode_positions;
 /// The key of the saved map in the `KvStore`.
 pub const MAP_KEY: &str = "map";
 
-/// The longest map record in bytes. This is 4 KB.
+/// The longest map record in bytes. This is 4 KB. It holds at most 681
+/// positions, thus a tree with more pixels uses the computed spiral.
 pub const MAP_MAX: usize = 4096;
 
 /// The tree shape for the computed positions until the mapping scan runs (PRD D6).
@@ -52,12 +53,17 @@ pub fn parse_map(bytes: &[u8], count: u16) -> Result<Positions, MapError> {
     if bytes.len() > MAP_MAX {
         return Err(MapError::TooLong);
     }
-    let mut out = [PixelPos::default(); MAX_PIXELS];
+    // Decode into the result. A second table of `MAX_PIXELS` positions (6 KB)
+    // does not fit well on the stack of the HTTP task.
+    let mut out = Positions::new();
+    // The capacity of `Positions` is `MAX_PIXELS`. The resize cannot fail.
+    out.resize_default(MAX_PIXELS).ok();
     let found = decode_positions(bytes, &mut out).map_err(|_| MapError::Invalid)?;
     if found != usize::from(count) {
         return Err(MapError::WrongCount);
     }
-    Ok(out[..found].iter().copied().collect())
+    out.truncate(found);
+    Ok(out)
 }
 
 /// Return the saved positions. A missing or damaged map, or a map with another
@@ -90,6 +96,7 @@ pub fn clear_map<K: KvStore>(store: &mut K) -> Result<(), StoreError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::frame::PixelPos;
     use crate::storage::{encode_positions, positions_len};
     use crate::testing::FakeStore;
     use std::vec::Vec;
@@ -169,8 +176,9 @@ mod tests {
 
     #[test]
     fn the_largest_map_fits_in_4_kb() {
-        assert!(positions_len(500) <= MAP_MAX);
-        assert_eq!(parse_map(&record(500), 500).unwrap().len(), 500);
+        assert!(positions_len(681) <= MAP_MAX);
+        assert_eq!(parse_map(&record(681), 681).unwrap().len(), 681);
+        assert_eq!(parse_map(&record(682), 682), Err(MapError::TooLong));
     }
 
     #[test]
