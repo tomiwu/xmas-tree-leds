@@ -52,7 +52,11 @@ fn main() -> Result<(), EspError> {
     log::info!("pixels: data on GPIO {}", pins::DATA_GPIO);
     let engine_store = NvsStore::new(partition.clone())?;
     // The engine loads the config and the positions. Bad or missing data gives the defaults.
-    let engine = Arc::new(Mutex::new(Engine::from_store(pixels, engine_store)));
+    let mut engine = Engine::from_store(pixels, engine_store);
+    engine
+        .set_default_token(http::DEFAULT_API_TOKEN)
+        .expect("build.rs checks the API token");
+    let engine = Arc::new(Mutex::new(engine));
     let clock = Instant::now();
     spawn_render_task(Arc::clone(&engine), clock).expect("the render task starts");
 

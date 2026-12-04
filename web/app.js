@@ -6,9 +6,17 @@ const POLL_MS = 3000;
 const ERROR_HOLD_MS = 6000;
 let errorUntil = 0;
 
+const TOKEN_NAME = "choinka-token";
+
+/** Return the request headers. The saved API token goes in the header `Authorization`. */
+function authHeaders() {
+  const token = localStorage.getItem(TOKEN_NAME);
+  return token ? { Authorization: "Bearer " + token } : {};
+}
+
 /** Send one text command. Return the new state, or throw an Error with the reason. */
 async function send(line) {
-  const reply = await fetch("/api/cmd", { method: "POST", body: line });
+  const reply = await fetch("/api/cmd", { method: "POST", body: line, headers: authHeaders() });
   const data = await reply.json();
   if (!reply.ok) {
     throw new Error(data.error || "error " + reply.status);
@@ -158,7 +166,7 @@ const OTA_POLL_MS = 2000;
 
 /** Send the firmware file. The tree restarts after an answer with status 200. */
 async function sendFirmware(file) {
-  const reply = await fetch("/api/ota", { method: "POST", body: file });
+  const reply = await fetch("/api/ota", { method: "POST", body: file, headers: authHeaders() });
   const data = await reply.json();
   if (!reply.ok) {
     throw new Error(data.error || "error " + reply.status);
@@ -186,6 +194,44 @@ function onFirmware(event) {
     });
 }
 
+/** Keep the token in this browser. An empty text deletes the copy. */
+function keepToken(token) {
+  if (token) {
+    localStorage.setItem(TOKEN_NAME, token);
+  } else {
+    localStorage.removeItem(TOKEN_NAME);
+  }
+}
+
+/** Save the token in the tree and in this browser. An empty field deletes the token. */
+async function saveToken(token) {
+  const reply = await fetch("/api/token", { method: "POST", body: token, headers: authHeaders() });
+  const data = await reply.json();
+  if (!reply.ok) {
+    throw new Error(data.error || "error " + reply.status);
+  }
+  keepToken(token);
+}
+
+function onToken(event) {
+  event.preventDefault();
+  saveToken($("token").value)
+    .then(() => {
+      $("token").value = "";
+      $("token-out").textContent = "Saved.";
+    })
+    .catch((error) => {
+      $("token-out").textContent = "Token failed: " + error.message;
+    });
+}
+
+/** Use a token that the tree has already (for example from the build) in this browser only. */
+function onUseToken() {
+  keepToken($("token").value);
+  $("token").value = "";
+  $("token-out").textContent = "This browser uses the token.";
+}
+
 function bind() {
   $("power").addEventListener("click", onPower);
   $("effects").addEventListener("click", onEffect);
@@ -199,6 +245,8 @@ function bind() {
   $("pixels-form").addEventListener("submit", onSubmit(() => "pixels " + $("pixel-count").value, noop));
   $("order-form").addEventListener("submit", onSubmit(() => "order " + $("order").value, noop));
   $("ota-form").addEventListener("submit", onFirmware);
+  $("token-form").addEventListener("submit", onToken);
+  $("token-use").addEventListener("click", onUseToken);
 }
 
 function start() {

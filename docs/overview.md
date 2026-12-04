@@ -51,7 +51,10 @@ The routes are in `tree_core::api`. The firmware (`EspHttpServer`) and `tools/mo
 | GET | `/api/map` | The pixel positions as a binary record with a CRC. |
 | POST | `/api/map` | Save a map record (4 KB at most). The firmware checks the CRC first. |
 | DELETE | `/api/map` | Delete the saved map. The tree uses the computed spiral. |
+| POST | `/api/token` | Save the API token in the body. An empty body deletes it. |
 | POST | `/api/ota` | The firmware file (an app image for the same chip). The firmware streams it to the other slot. The answer is 200 and the tree restarts. |
+
+With an API token, each request that is not a GET and is under `/api/` needs the header `Authorization: Bearer <token>`. See `docs/api.md`.
 
 The ESP32 also answers to `choinka.local` (mDNS).
 

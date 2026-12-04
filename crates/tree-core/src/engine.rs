@@ -2,6 +2,7 @@
 
 use core::fmt;
 
+use crate::auth::{Auth, AuthError};
 use crate::color::Rgb;
 use crate::command::{Command, ParseError, Slot};
 use crate::config::Config;
@@ -135,6 +136,7 @@ pub struct Engine<S: PixelSink, K: KvStore> {
     speed: u8,
     scan: Scan,
     playlist: Playlist,
+    auth: Auth,
     now_ms: u64,
 }
 
@@ -143,6 +145,7 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
     /// `MAX_PIXELS` of `positions`.
     pub fn new(sink: S, store: K, positions: &[PixelPos]) -> Self {
         let config = load_config(&store);
+        let auth = Auth::load(&store);
         let frame = Frame::new(usize::from(config.pixel_count)).unwrap_or_default();
         let mut engine = Self {
             sink,
@@ -157,6 +160,7 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
             speed: DEFAULT_SPEED,
             scan: Scan::default(),
             playlist: Playlist::default(),
+            auth,
             now_ms: 0,
         };
         engine
@@ -179,6 +183,21 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
     #[cfg(test)]
     pub(crate) fn store_mut(&mut self) -> &mut K {
         &mut self.store
+    }
+
+    /// Return the API tokens.
+    pub fn auth(&self) -> &Auth {
+        &self.auth
+    }
+
+    /// Set the token of the build. An empty text means no token.
+    pub fn set_default_token(&mut self, text: &str) -> Result<(), AuthError> {
+        self.auth.set_default(text)
+    }
+
+    /// Save the token of the page. An empty text deletes the saved token.
+    pub fn set_token(&mut self, text: &str) -> Result<(), AuthError> {
+        self.auth.set_saved(&mut self.store, text)
     }
 
     /// Return the pixel positions.
