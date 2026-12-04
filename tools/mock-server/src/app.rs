@@ -15,6 +15,7 @@ const PREVIEW_HTML: &str = include_str!("../../../web/preview.html");
 const PREVIEW_JS: &str = include_str!("../../../web/preview.js");
 const MAPPING_HTML: &str = include_str!("../../../web/mapping.html");
 const MAPPING_JS: &str = include_str!("../../../web/mapping.js");
+const WIZARD_JS: &str = include_str!("../../../web/wizard.js");
 
 /// The folder with the WASM files. `scripts/wasm-size.sh` builds them.
 const PKG_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/wasm-pkg");
@@ -117,12 +118,13 @@ fn read_pkg(dir: &Path, path: &str) -> Answer {
 }
 
 /// The pages that only this server has. They are not in `tree_core::api`.
-const EXTRA_PAGES: [(&str, &str, &str); 5] = [
+const EXTRA_PAGES: [(&str, &str, &str); 6] = [
     ("/phone-test", HTML, PHONE_TEST_HTML),
     ("/preview", HTML, PREVIEW_HTML),
     ("/preview.js", JS, PREVIEW_JS),
     ("/mapping", HTML, MAPPING_HTML),
     ("/mapping.js", JS, MAPPING_JS),
+    ("/wizard.js", JS, WIZARD_JS),
 ];
 
 /// Answer for a page that only this server has. Other requests give `None`.
@@ -399,6 +401,9 @@ mod tests {
         let script = get(&mut app, "/mapping.js");
         assert_eq!((script.status, script.content_type), (200, JS));
         assert!(text(&script).contains("requestVideoFrameCallback"));
+        let wizard = get(&mut app, "/wizard.js");
+        assert_eq!((wizard.status, wizard.content_type), (200, JS));
+        assert!(text(&wizard).contains("/api/map"));
     }
 
     #[test]
