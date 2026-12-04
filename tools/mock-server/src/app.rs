@@ -89,6 +89,7 @@ fn api_method(method: &Method) -> api::Method {
     match method {
         Method::Get => api::Method::Get,
         Method::Post => api::Method::Post,
+        Method::Delete => api::Method::Delete,
         _ => api::Method::Other,
     }
 }
@@ -192,6 +193,19 @@ mod tests {
 
     fn text(answer: &Answer) -> &str {
         std::str::from_utf8(&answer.body).unwrap()
+    }
+
+    #[test]
+    fn map_routes_save_and_delete_the_positions() {
+        let mut app = App::new();
+        let map = get(&mut app, "/api/map");
+        assert_eq!((map.status, map.content_type), (200, BINARY));
+        let saved = app.handle(T0, &Method::Post, "/api/map", &map.body);
+        assert_eq!(saved.status, 200);
+        let cleared = app.handle(T0, &Method::Delete, "/api/map", b"");
+        assert_eq!(cleared.status, 200);
+        let bad = app.handle(T0, &Method::Post, "/api/map", b"junk");
+        assert_eq!(bad.status, 400);
     }
 
     #[test]

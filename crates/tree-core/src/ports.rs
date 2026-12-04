@@ -35,6 +35,9 @@ pub trait KvStore {
 
     /// Save the value of `key`.
     fn set(&mut self, key: &str, value: &[u8]) -> Result<(), StoreError>;
+
+    /// Delete the value of `key`. A missing key is not an error.
+    fn remove(&mut self, key: &str) -> Result<(), StoreError>;
 }
 
 /// A clock. The caller reads it and passes the time to `Engine::tick`.

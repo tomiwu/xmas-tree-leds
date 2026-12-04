@@ -10,7 +10,7 @@ use esp_idf_svc::mdns::EspMdns;
 use esp_idf_svc::sys::EspError;
 use tree_core::Engine;
 use tree_core::api::{
-    self, Body, Buffer, MAX_BODY, Method, Page, Request as ApiRequest, Response, read_body,
+    self, Body, Buffer, MAX_UPLOAD, Method, Page, Request as ApiRequest, Response, read_body,
 };
 
 use crate::nvs::NvsStore;
@@ -23,8 +23,9 @@ const APP_JS_GZ: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/app.js.gz"));
 /// The mDNS name. The page is at `http://choinka.local`.
 const HOSTNAME: &str = "choinka";
 const HTTP_PORT: u16 = 80;
-/// The stack of one HTTP task in bytes. A handler holds the 3 KB response buffer.
-const HTTP_STACK: usize = 10240;
+/// The stack of one HTTP task in bytes. A handler holds the 4 KB request body,
+/// the 4 KB response buffer and the position table (6 KB) of a map upload.
+const HTTP_STACK: usize = 24576;
 
 /// The engine that the render task and the HTTP handlers share.
 pub type SharedEngine = Arc<Mutex<Engine<RmtPixels, NvsStore>>>;
@@ -41,6 +42,7 @@ fn api_method(method: HttpMethod) -> Method {
     match method {
         HttpMethod::Get => Method::Get,
         HttpMethod::Post => Method::Post,
+        HttpMethod::Delete => Method::Delete,
         _ => Method::Other,
     }
 }
@@ -71,7 +73,7 @@ fn serve(
 ) -> Result<(), EspIOError> {
     let method = api_method(request.method());
     let path = request.uri().to_string();
-    let mut body = [0u8; MAX_BODY + 1];
+    let mut body = [0u8; MAX_UPLOAD + 1];
     let Ok(length) = read_body(|buf| request.read(buf), &mut body) else {
         return send(request, &Response::bad_body());
     };
@@ -101,7 +103,7 @@ pub fn start_server(engine: &SharedEngine) -> Result<EspHttpServer<'static>, Esp
     };
     // `new` gives `EspIOError`. It holds the `EspError` of ESP-IDF.
     let mut server = EspHttpServer::new(&config).map_err(|error| error.0)?;
-    for method in [HttpMethod::Get, HttpMethod::Post] {
+    for method in [HttpMethod::Get, HttpMethod::Post, HttpMethod::Delete] {
         let engine = Arc::clone(engine);
         server.fn_handler("/*", method, move |request| serve(&engine, request))?;
     }

@@ -12,20 +12,28 @@
 //! | GET | `/api/state` | The state as JSON. |
 //! | POST | `/api/cmd` | Do the command in the body. The answer is the state. |
 //! | GET | `/api/frame` | The colours as bytes: red, green and blue for each pixel. |
+//! | GET | `/api/map` | The pixel positions as a binary record (see `storage`). |
+//! | POST | `/api/map` | Save the binary record in the body. The CRC is checked first. |
+//! | DELETE | `/api/map` | Delete the saved map. The tree uses the computed spiral. |
 
 use core::fmt::{self, Write};
 
 use crate::command::ParseError;
 use crate::effect::EFFECTS;
 use crate::engine::{Engine, Reply, Status, hex};
-use crate::frame::MAX_PIXELS;
+use crate::map::{MAP_MAX, MapError};
 use crate::ports::{KvStore, PixelSink};
+use crate::storage::{StorageError, encode_positions};
 
 /// The longest command body in bytes. A command is one short line.
 pub const MAX_BODY: usize = 1024;
 
-/// The size of the response buffer. The largest answer is a frame of `MAX_PIXELS` pixels.
-pub const RESPONSE_MAX: usize = MAX_PIXELS * 3;
+/// The longest request body in bytes. A map upload is the longest body.
+pub const MAX_UPLOAD: usize = MAP_MAX;
+
+/// The size of the response buffer. The largest answers are a frame of
+/// `MAX_PIXELS` pixels and a map of `MAP_MAX` bytes.
+pub const RESPONSE_MAX: usize = MAP_MAX;
 
 const JSON: &str = "application/json";
 const BINARY: &str = "application/octet-stream";
@@ -38,6 +46,7 @@ const JS: &str = "text/javascript; charset=utf-8";
 pub enum Method {
     Get,
     Post,
+    Delete,
     /// Any other method. No route uses it.
     Other,
 }
@@ -83,6 +92,18 @@ impl Buffer {
 
     fn clear(&mut self) {
         self.bytes.clear();
+    }
+
+    /// Let `write` fill the whole buffer. It returns the number of bytes that it wrote.
+    fn fill(
+        &mut self,
+        write: impl FnOnce(&mut [u8]) -> Result<usize, StorageError>,
+    ) -> fmt::Result {
+        // The buffer is empty or smaller than `RESPONSE_MAX`. The resize cannot fail.
+        self.bytes.resize_default(RESPONSE_MAX).ok();
+        let length = write(&mut self.bytes).map_err(|_| fmt::Error)?;
+        self.bytes.truncate(length);
+        Ok(())
     }
 
     fn push(&mut self, bytes: &[u8]) -> fmt::Result {
@@ -136,6 +157,23 @@ impl<'a> Response<'a> {
 
     fn internal() -> Self {
         Self::bytes(500, JSON, br#"{"error":"buffer full"}"#)
+    }
+
+    fn ok() -> Self {
+        Self::bytes(200, JSON, br#"{"ok":true}"#)
+    }
+
+    fn store_failed() -> Self {
+        Self::bytes(500, JSON, br#"{"error":"StoreFailed"}"#)
+    }
+
+    fn map_error(error: MapError) -> Self {
+        match error {
+            MapError::TooLong => Self::bytes(413, JSON, br#"{"error":"TooLong"}"#),
+            MapError::Invalid => Self::bytes(400, JSON, br#"{"error":"BadMap"}"#),
+            MapError::WrongCount => Self::bytes(400, JSON, br#"{"error":"WrongCount"}"#),
+            MapError::Store(_) => Self::store_failed(),
+        }
     }
 
     /// The answer for a body that is too long or that is not UTF-8 text.
@@ -207,6 +245,28 @@ fn frame<'a, S: PixelSink, K: KvStore>(engine: &Engine<S, K>, out: &'a mut Buffe
     reply(200, BINARY, written, out)
 }
 
+fn map_get<'a, S: PixelSink, K: KvStore>(
+    engine: &Engine<S, K>,
+    out: &'a mut Buffer,
+) -> Response<'a> {
+    let written = out.fill(|bytes| encode_positions(engine.positions(), bytes));
+    reply(200, BINARY, written, out)
+}
+
+fn map_post<S: PixelSink, K: KvStore>(engine: &mut Engine<S, K>, body: &[u8]) -> Response<'static> {
+    match engine.save_map(body) {
+        Ok(()) => Response::ok(),
+        Err(error) => Response::map_error(error),
+    }
+}
+
+fn map_delete<S: PixelSink, K: KvStore>(engine: &mut Engine<S, K>) -> Response<'static> {
+    match engine.clear_map() {
+        Ok(()) => Response::ok(),
+        Err(_) => Response::store_failed(),
+    }
+}
+
 fn bad_command(error: ParseError, out: &mut Buffer) -> Response<'_> {
     let written = write!(out, r#"{{"error":"{error:?}"}}"#);
     reply(400, JSON, written, out)
@@ -243,6 +303,19 @@ fn page_for(method: Method, path: &str) -> Option<Page> {
     }
 }
 
+fn map_api<'a, S: PixelSink, K: KvStore>(
+    engine: &mut Engine<S, K>,
+    request: &Request<'_>,
+    out: &'a mut Buffer,
+) -> Response<'a> {
+    match request.method {
+        Method::Get => map_get(engine, out),
+        Method::Post => map_post(engine, request.body),
+        Method::Delete => map_delete(engine),
+        Method::Other => Response::not_found(),
+    }
+}
+
 fn api<'a, S: PixelSink, K: KvStore>(
     engine: &mut Engine<S, K>,
     request: &Request<'_>,
@@ -253,6 +326,7 @@ fn api<'a, S: PixelSink, K: KvStore>(
         (Method::Get, "/api/state") => state(engine, out),
         (Method::Post, "/api/cmd") => command(engine, request.body, out),
         (Method::Get, "/api/frame") => frame(engine, out),
+        (_, "/api/map") => map_api(engine, request, out),
         _ => Response::not_found(),
     }
 }
@@ -294,7 +368,8 @@ pub fn read_body<E>(
 mod tests {
     use super::*;
     use crate::config::Config;
-    use crate::frame::PixelPos;
+    use crate::frame::{MAX_PIXELS, PixelPos};
+    use crate::storage::{encode_positions, positions_len};
     use crate::testing::{FakeSink, FakeStore};
     use std::string::String;
     use std::vec::Vec;
@@ -453,7 +528,105 @@ mod tests {
         };
         engine.set_config(config).unwrap();
         let body = call(&mut engine, Method::Get, "/api/frame", b"").2;
-        assert_eq!(body.unwrap_err().len(), RESPONSE_MAX);
+        assert_eq!(body.unwrap_err().len(), MAX_PIXELS * 3);
+    }
+
+    fn map_record(count: usize) -> Vec<u8> {
+        let positions: Vec<PixelPos> = (0..count as i16).map(|i| PixelPos::new(i, 2, 3)).collect();
+        let mut buf = std::vec![0u8; positions_len(count)];
+        encode_positions(&positions, &mut buf).unwrap();
+        buf
+    }
+
+    fn map_call(
+        engine: &mut Engine<FakeSink, FakeStore>,
+        method: Method,
+        body: &[u8],
+    ) -> (u16, Vec<u8>) {
+        let (status, _, body) = call(engine, method, "/api/map", body);
+        (status, body.unwrap_err())
+    }
+
+    #[test]
+    fn get_map_gives_the_binary_record() {
+        let mut engine = engine();
+        let (status, content_type, body) = call(&mut engine, Method::Get, "/api/map", b"");
+        assert_eq!((status, content_type), (200, BINARY));
+        let mut expected = std::vec![0u8; positions_len(3)];
+        encode_positions(engine.positions(), &mut expected).unwrap();
+        assert_eq!(body.unwrap_err(), expected);
+    }
+
+    #[test]
+    fn post_map_saves_the_record_and_get_map_gives_it_back() {
+        let mut engine = engine();
+        let record = map_record(3);
+        let (status, body) = map_call(&mut engine, Method::Post, &record);
+        assert_eq!((status, body.as_slice()), (200, &br#"{"ok":true}"#[..]));
+        assert_eq!(map_call(&mut engine, Method::Get, b""), (200, record));
+    }
+
+    #[test]
+    fn post_map_rejects_bad_records() {
+        let mut engine = engine();
+        let mut damaged = map_record(3);
+        damaged[4] ^= 1;
+        let cases = [
+            (damaged, 400, r#"{"error":"BadMap"}"#),
+            (map_record(2), 400, r#"{"error":"WrongCount"}"#),
+            (std::vec![0; 4097], 413, r#"{"error":"TooLong"}"#),
+        ];
+        for (body, status, text) in cases {
+            let answer = map_call(&mut engine, Method::Post, &body);
+            assert_eq!(answer, (status, text.as_bytes().to_vec()));
+        }
+        assert!(engine.store_mut().entries.is_empty());
+    }
+
+    #[test]
+    fn a_store_error_gives_500() {
+        let mut engine = engine();
+        engine.store_mut().fail = true;
+        let answer = map_call(&mut engine, Method::Post, &map_record(3));
+        assert_eq!(answer, (500, br#"{"error":"StoreFailed"}"#.to_vec()));
+        let answer = map_call(&mut engine, Method::Delete, b"");
+        assert_eq!(answer, (500, br#"{"error":"StoreFailed"}"#.to_vec()));
+    }
+
+    #[test]
+    fn delete_map_restores_the_spiral() {
+        let mut engine = engine();
+        map_call(&mut engine, Method::Post, &map_record(3));
+        let (status, _) = map_call(&mut engine, Method::Delete, b"");
+        assert_eq!(status, 200);
+        assert_eq!(engine.positions(), crate::default_positions(3).as_slice());
+        assert!(engine.store_mut().entries.is_empty());
+    }
+
+    #[test]
+    fn the_largest_map_fits_the_response_buffer() {
+        let mut engine = engine();
+        let config = Config {
+            pixel_count: 680,
+            ..Config::default()
+        };
+        engine.set_config(config).unwrap();
+        engine.clear_map().unwrap();
+        let (status, body) = map_call(&mut engine, Method::Get, b"");
+        assert_eq!((status, body.len()), (200, positions_len(680)));
+        assert_eq!(map_call(&mut engine, Method::Post, &body).0, 200);
+    }
+
+    #[test]
+    fn a_map_that_is_too_large_for_the_buffer_gives_500() {
+        let mut engine = engine();
+        let config = Config {
+            pixel_count: MAX_PIXELS as u16,
+            ..Config::default()
+        };
+        engine.set_config(config).unwrap();
+        engine.clear_map().unwrap();
+        assert_eq!(map_call(&mut engine, Method::Get, b"").0, 500);
     }
 
     #[test]
@@ -471,6 +644,7 @@ mod tests {
         assert_eq!(body, r#"{"error":"not found"}"#);
         assert_eq!(get(&mut engine, "/api/cmd").0, 404);
         for (method, path) in [
+            (Method::Other, "/api/map"),
             (Method::Post, "/api/state"),
             (Method::Post, "/"),
             (Method::Other, "/api/frame"),

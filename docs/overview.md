@@ -48,5 +48,8 @@ The routes are in `tree_core::api`. The firmware (`EspHttpServer`) and `tools/mo
 | GET | `/api/state` | The state and the effect list as JSON. |
 | POST | `/api/cmd` | Does the command in the body (at most 1024 bytes). The answer is the state. A bad command gives 400. |
 | GET | `/api/frame` | The colours: red, green and blue bytes for each pixel. |
+| GET | `/api/map` | The pixel positions as a binary record with a CRC. |
+| POST | `/api/map` | Save a map record (4 KB at most). The firmware checks the CRC first. |
+| DELETE | `/api/map` | Delete the saved map. The tree uses the computed spiral. |
 
 The ESP32 also answers to `choinka.local` (mDNS).

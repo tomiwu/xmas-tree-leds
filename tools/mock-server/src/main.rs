@@ -9,7 +9,7 @@ use std::time::Instant;
 
 use app::{Answer, App};
 use tiny_http::{Header, Request, Response, Server};
-use tree_core::api::MAX_BODY;
+use tree_core::api::MAX_UPLOAD;
 
 const DEFAULT_BIND: &str = "127.0.0.1:8080";
 const USAGE: &str = "usage: mock-server [--bind ADDRESS:PORT]";
@@ -39,10 +39,10 @@ fn into_response(answer: Answer) -> Response<std::io::Cursor<Vec<u8>>> {
 }
 
 /// Read the request body. The handler rejects a body that is longer than
-/// `MAX_BODY`, thus the server reads one byte more and stops.
+/// `MAX_UPLOAD`, thus the server reads one byte more and stops.
 fn read_body(request: &mut Request) -> Option<Vec<u8>> {
     let mut body = Vec::new();
-    let limit = MAX_BODY as u64 + 1;
+    let limit = MAX_UPLOAD as u64 + 1;
     request
         .as_reader()
         .take(limit)
@@ -88,6 +88,7 @@ mod tests {
     use std::sync::Arc;
     use std::thread;
     use std::time::Duration;
+    use tree_core::api::MAX_BODY;
 
     fn args(list: &[&str]) -> impl Iterator<Item = String> {
         list.iter()
