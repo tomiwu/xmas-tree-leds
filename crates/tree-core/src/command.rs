@@ -5,6 +5,7 @@ use core::str::SplitWhitespace;
 
 use crate::color::Rgb;
 use crate::effect::find_effect;
+use crate::playlist::MAX_AUTO_SECONDS;
 use crate::scan::{MAX_SLOT_MS, MIN_SLOT_MS};
 
 /// The two colour slots of an effect.
@@ -30,6 +31,8 @@ pub enum Command {
     /// Start a scan. The number is the slot time in milliseconds.
     ScanStart(Option<u16>),
     ScanStop,
+    /// Change the effect every N seconds. `None` stops the playlist.
+    Auto(Option<u16>),
 }
 
 /// An error from the parser.
@@ -45,7 +48,7 @@ pub enum ParseError {
     ExtraArgument,
     /// A word is not a whole number.
     BadNumber,
-    /// A whole number is above its limit (100, or the slot range of a scan).
+    /// A whole number is above its limit (100, the slot range of a scan or the range of `auto`).
     OutOfRange,
     /// The effect name is not in `EFFECTS`.
     UnknownEffect,
@@ -95,6 +98,7 @@ fn arg_parser(name: &str) -> Option<ArgParser> {
         "effect" => Some(parse_effect),
         "brightness" => Some(|w| parse_percent(w).map(Command::Brightness)),
         "speed" => Some(|w| parse_percent(w).map(Command::Speed)),
+        "auto" => Some(parse_auto),
         _ => None,
     }
 }
@@ -127,6 +131,19 @@ fn number_error(error: ParseIntError) -> ParseError {
         IntErrorKind::PosOverflow => ParseError::OutOfRange,
         _ => ParseError::BadNumber,
     }
+}
+
+/// Parse the word after `auto`: `off` or a number of seconds from 1 to the maximum.
+fn parse_auto(word: &str) -> Result<Command, ParseError> {
+    if word == "off" {
+        return Ok(Command::Auto(None));
+    }
+    let value: u32 = word.parse().map_err(number_error)?;
+    u16::try_from(value)
+        .ok()
+        .filter(|v| (1..=MAX_AUTO_SECONDS).contains(v))
+        .map(|seconds| Command::Auto(Some(seconds)))
+        .ok_or(ParseError::OutOfRange)
 }
 
 fn parse_color(words: &mut Words) -> Result<Command, ParseError> {
@@ -188,6 +205,10 @@ mod tests {
         assert_eq!(parse("scan start"), Ok(Command::ScanStart(None)));
         assert_eq!(parse("scan start 80"), Ok(Command::ScanStart(Some(80))));
         assert_eq!(parse("scan stop"), Ok(Command::ScanStop));
+        assert_eq!(parse("auto off"), Ok(Command::Auto(None)));
+        assert_eq!(parse("auto 30"), Ok(Command::Auto(Some(30))));
+        assert_eq!(parse("auto 1"), Ok(Command::Auto(Some(1))));
+        assert_eq!(parse("auto 3600"), Ok(Command::Auto(Some(3600))));
     }
 
     #[test]
@@ -225,7 +246,16 @@ mod tests {
             ("status now", ParseError::ExtraArgument),
             ("brightness 101", ParseError::OutOfRange),
             ("speed 300", ParseError::OutOfRange),
-            ("effect fire", ParseError::UnknownEffect),
+            ("effect nothing", ParseError::UnknownEffect),
+            ("auto", ParseError::MissingArgument),
+            ("auto x", ParseError::BadNumber),
+            ("auto -1", ParseError::BadNumber),
+            ("auto 0", ParseError::OutOfRange),
+            ("auto 3601", ParseError::OutOfRange),
+            ("auto 70000", ParseError::OutOfRange),
+            ("auto 99999999999", ParseError::OutOfRange),
+            ("auto 5 6", ParseError::ExtraArgument),
+            ("auto off 5", ParseError::ExtraArgument),
             ("color c ffffff", ParseError::UnknownSlot),
             ("color a fff", ParseError::BadColor),
             ("color a gggggg", ParseError::BadColor),
@@ -251,8 +281,14 @@ mod tests {
         }
 
         #[test]
-        fn random_words_do_not_panic(line in "(on|off|effect|color|scan|a|b|[0-9a-f]{0,7}| |-){0,8}") {
+        fn random_words_do_not_panic(line in "(on|off|effect|color|scan|auto|a|b|[0-9a-f]{0,7}| |-){0,8}") {
             let _ = parse(&line);
+        }
+
+        #[test]
+        fn valid_auto_round_trips(seconds in 1u16..=3600) {
+            let line = std::format!("auto {seconds}");
+            prop_assert_eq!(parse(&line), Ok(Command::Auto(Some(seconds))));
         }
 
         #[test]

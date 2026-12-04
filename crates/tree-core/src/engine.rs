@@ -5,9 +5,10 @@ use core::fmt;
 use crate::color::Rgb;
 use crate::command::{Command, ParseError, Slot};
 use crate::config::Config;
-use crate::effect::{EFFECTS, Effect, Params, find_effect, render};
+use crate::effect::{EFFECTS, Effect, Params, find_effect, next_effect, render};
 use crate::frame::{Frame, FrameError, MAX_PIXELS, PixelPos};
 use crate::map::{MapError, clear_map, default_positions, load_positions, save_map};
+use crate::playlist::Playlist;
 use crate::ports::{KvStore, PixelSink, StoreError};
 use crate::power::{effective_percent, limit_power};
 use crate::scan::{Scan, ScanPhase, fill_frame};
@@ -41,6 +42,8 @@ pub struct Status {
     pub color_a: Rgb,
     pub color_b: Rgb,
     pub scanning: bool,
+    /// The seconds between two effect changes. `None` means the playlist is off.
+    pub auto: Option<u16>,
     /// The phase of the scan. The pixel index is in `ScanPhase::Pixel`.
     pub scan: ScanPhase,
 }
@@ -59,17 +62,30 @@ pub(crate) fn hex(c: Rgb) -> impl fmt::Display {
     Hex(c)
 }
 
+/// The text of the playlist interval: the seconds or `off`.
+struct Auto(Option<u16>);
+
+impl fmt::Display for Auto {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            Some(seconds) => write!(f, "{seconds}"),
+            None => f.write_str("off"),
+        }
+    }
+}
+
 impl fmt::Display for Status {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "power={} effect={} brightness={} speed={} a={} b={} scan={}",
+            "power={} effect={} brightness={} speed={} a={} b={} auto={} scan={}",
             on_off(self.on),
             self.effect,
             self.brightness,
             self.speed,
             hex(self.color_a),
             hex(self.color_b),
+            Auto(self.auto),
             self.scan,
         )
     }
@@ -118,6 +134,7 @@ pub struct Engine<S: PixelSink, K: KvStore> {
     brightness: u8,
     speed: u8,
     scan: Scan,
+    playlist: Playlist,
     now_ms: u64,
 }
 
@@ -139,6 +156,7 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
             brightness: 100,
             speed: DEFAULT_SPEED,
             scan: Scan::default(),
+            playlist: Playlist::default(),
             now_ms: 0,
         };
         engine
@@ -232,6 +250,7 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
             color_a: self.params.color_a,
             color_b: self.params.color_b,
             scanning: self.scan.is_active(),
+            auto: self.playlist.seconds(),
             scan: self.scan.phase(),
         }
     }
@@ -250,6 +269,7 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
 
     fn set_effect(&mut self, name: &str) -> Result<(), ParseError> {
         self.effect = find_effect(name).ok_or(ParseError::UnknownEffect)?;
+        self.playlist.restart(self.now_ms);
         Ok(())
     }
 
@@ -285,6 +305,7 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
             Command::On => self.on = true,
             Command::Off => self.on = false,
             Command::ScanStart(slot_ms) => self.start_scan(slot_ms),
+            Command::Auto(seconds) => self.playlist.set(seconds, self.now_ms),
             _ => {}
         }
     }
@@ -317,6 +338,9 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
     /// is the number of milliseconds since the boot. The soft start uses it.
     pub fn tick(&mut self, now_ms: u64) {
         self.now_ms = now_ms;
+        if self.playlist.poll(now_ms) {
+            self.effect = next_effect(self.effect);
+        }
         match self.scan.tick(now_ms) {
             ScanPhase::Idle => self.render_effect(now_ms),
             phase => self.render_scan(phase, now_ms),
@@ -514,12 +538,83 @@ mod tests {
         };
         assert_eq!(
             std::format!("{status}"),
-            "power=on effect=breathe brightness=70 speed=40 a=ffffff b=00ff10 scan=lead_off"
+            "power=on effect=breathe brightness=70 speed=40 a=ffffff b=00ff10 auto=off scan=lead_off"
         );
         assert!(engine.status().scanning);
         engine.execute_line("scan stop").unwrap();
         engine.execute_line("off").unwrap();
         assert!(!engine.status().scanning && !engine.status().on);
+    }
+
+    fn effect_after(engine: &mut Engine<FakeSink, FakeStore>, now: u64) -> &'static str {
+        engine.tick(now);
+        engine.status().effect
+    }
+
+    #[test]
+    fn auto_changes_the_effect_every_n_seconds() {
+        let mut engine = engine();
+        engine.tick(T0);
+        assert_eq!(engine.execute_line("auto 2"), Ok(Reply::Done));
+        assert_eq!(engine.status().auto, Some(2));
+        assert_eq!(effect_after(&mut engine, T0 + 1999), "solid");
+        assert_eq!(effect_after(&mut engine, T0 + 2000), "rainbow_height");
+        assert_eq!(effect_after(&mut engine, T0 + 3999), "rainbow_height");
+        assert_eq!(effect_after(&mut engine, T0 + 4000), "spiral_chase");
+        let frames = engine.sink().frames.len();
+        assert_eq!(frames, 5);
+    }
+
+    #[test]
+    fn auto_goes_through_all_effects_and_never_shows_solid_again() {
+        let mut engine = engine();
+        engine.tick(T0);
+        engine.execute_line("auto 1").unwrap();
+        let names: std::vec::Vec<&str> = (1..=EFFECTS.len() as u64)
+            .map(|n| effect_after(&mut engine, T0 + n * 1000))
+            .collect();
+        assert_eq!(names[EFFECTS.len() - 2], "candy");
+        assert_eq!(names[EFFECTS.len() - 1], "rainbow_height");
+        assert!(!names.contains(&"solid"));
+    }
+
+    #[test]
+    fn auto_off_stops_the_playlist() {
+        let mut engine = engine();
+        engine.tick(T0);
+        engine.execute_line("auto 1").unwrap();
+        engine.execute_line("auto off").unwrap();
+        assert_eq!(engine.status().auto, None);
+        assert_eq!(effect_after(&mut engine, T0 + 60_000), "solid");
+    }
+
+    #[test]
+    fn a_chosen_effect_restarts_the_interval_and_keeps_auto_on() {
+        let mut engine = engine();
+        engine.tick(T0);
+        engine.execute_line("auto 2").unwrap();
+        engine.tick(T0 + 1500);
+        engine.execute_line("effect breathe").unwrap();
+        assert_eq!(effect_after(&mut engine, T0 + 3000), "breathe");
+        assert_eq!(effect_after(&mut engine, T0 + 3500), "fire");
+        assert_eq!(engine.status().auto, Some(2));
+    }
+
+    #[test]
+    fn a_wrong_effect_name_does_not_restart_the_interval() {
+        let mut engine = engine();
+        engine.tick(T0);
+        engine.execute_line("auto 2").unwrap();
+        engine.tick(T0 + 1500);
+        assert!(engine.execute_line("effect nothing").is_err());
+        assert_eq!(effect_after(&mut engine, T0 + 2000), "rainbow_height");
+    }
+
+    #[test]
+    fn status_shows_the_interval() {
+        let mut engine = engine();
+        engine.execute_line("auto 30").unwrap();
+        assert!(std::format!("{}", engine.status()).contains(" auto=30 "));
     }
 
     fn scan_levels(engine: &Engine<FakeSink, FakeStore>) -> std::vec::Vec<u8> {
@@ -645,7 +740,7 @@ mod tests {
             Err(ParseError::UnknownCommand)
         );
         assert_eq!(
-            engine.execute(Command::Effect("fire")),
+            engine.execute(Command::Effect("nothing")),
             Err(ParseError::UnknownEffect)
         );
         assert_eq!(engine.status().effect, "solid");
