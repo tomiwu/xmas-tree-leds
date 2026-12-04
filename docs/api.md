@@ -25,7 +25,9 @@ A token has 8 to 64 visible ASCII characters. It has no space.
 There are two ways. The token from the page has priority.
 
 1. Build time: put `CHOINKA_API_TOKEN=<token>` in `.env`. The build puts it in the firmware image. Do not give the image to other people.
-2. The page: open Settings and use the field "API token". The page sends `POST /api/token`. The firmware saves the token in flash. An empty field deletes the saved token. The browser keeps a copy of the token in `localStorage` to send it with each request.
+2. The page: open Settings and use the field "API token". The page sends `POST /api/token`. The firmware saves the token in flash. An empty field deletes the saved token. The browser keeps a copy of the token in `localStorage` to send it with each request. The control page and the mapping wizard use this copy.
+
+When the token comes from the build, the browser does not have it. Type the token in the field and click "Use in this browser only". The page keeps the token in this browser and does not send it to the tree.
 
 Anyone on the network can set the first token, because the first request has no token to check. Set it right after the first start.
 

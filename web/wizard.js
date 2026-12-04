@@ -101,8 +101,14 @@ function draw(now) {
   if (drawing) requestAnimationFrame(draw);
 }
 
+/** Return the request headers. The control page keeps the API token in `localStorage`. */
+function authHeaders() {
+  const token = localStorage.getItem("choinka-token");
+  return token ? { Authorization: "Bearer " + token } : {};
+}
+
 async function post(path, body, what) {
-  const reply = await fetch(path, { method: "POST", body });
+  const reply = await fetch(path, { method: "POST", body, headers: authHeaders() });
   if (!reply.ok) throw new Error(what + " failed (error " + reply.status + ").");
 }
 

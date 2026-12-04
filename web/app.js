@@ -194,6 +194,15 @@ function onFirmware(event) {
     });
 }
 
+/** Keep the token in this browser. An empty text deletes the copy. */
+function keepToken(token) {
+  if (token) {
+    localStorage.setItem(TOKEN_NAME, token);
+  } else {
+    localStorage.removeItem(TOKEN_NAME);
+  }
+}
+
 /** Save the token in the tree and in this browser. An empty field deletes the token. */
 async function saveToken(token) {
   const reply = await fetch("/api/token", { method: "POST", body: token, headers: authHeaders() });
@@ -201,11 +210,7 @@ async function saveToken(token) {
   if (!reply.ok) {
     throw new Error(data.error || "error " + reply.status);
   }
-  if (token) {
-    localStorage.setItem(TOKEN_NAME, token);
-  } else {
-    localStorage.removeItem(TOKEN_NAME);
-  }
+  keepToken(token);
 }
 
 function onToken(event) {
@@ -218,6 +223,13 @@ function onToken(event) {
     .catch((error) => {
       $("token-out").textContent = "Token failed: " + error.message;
     });
+}
+
+/** Use a token that the tree has already (for example from the build) in this browser only. */
+function onUseToken() {
+  keepToken($("token").value);
+  $("token").value = "";
+  $("token-out").textContent = "This browser uses the token.";
 }
 
 function bind() {
@@ -234,6 +246,7 @@ function bind() {
   $("order-form").addEventListener("submit", onSubmit(() => "order " + $("order").value, noop));
   $("ota-form").addEventListener("submit", onFirmware);
   $("token-form").addEventListener("submit", onToken);
+  $("token-use").addEventListener("click", onUseToken);
 }
 
 function start() {
