@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Check the relative links in the Markdown files (issue 22).
 # Usage: scripts/check-links.sh [root]
-# The default root is the repository. The script reads each tracked *.md file
+# The default root is the repository. The script reads each *.md file that git
+# tracks or that is new and not ignored
 # (all *.md files when the root is not a git repository).
 # It fails when a link target does not exist or when a link path starts with "/".
 # It skips web links (http, https, mailto), pure anchors and code fences.
@@ -12,7 +13,7 @@ cd "$ROOT"
 
 list_files() {
     if git rev-parse --is-inside-work-tree >/dev/null 2>&1 && [ "$(git rev-parse --show-toplevel)" = "$PWD" ]; then
-        git ls-files '*.md'
+        git ls-files --cached --others --exclude-standard '*.md'
     else
         find . -name '*.md' -not -path './target/*' | sed 's|^\./||'
     fi

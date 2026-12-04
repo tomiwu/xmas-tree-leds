@@ -78,7 +78,7 @@ Notes on the diagram:
 
 ## 3. Colour order and data speed
 
-The pixel colour order (RGB, GRB or other) and the data speed (800 kHz or 400 kHz) change the output. Set both on the control page. The default speed is 800 kHz. Some 12 V strings use 400 kHz (PRD hard limit 9). At 400 kHz, a frame of 500 pixels takes about 30 ms (source: PRD hard limit 9).
+The pixel colour order (RGB, GRB or other) and the data speed (800 kHz or 400 kHz) change the output. Set the colour order on the control page (Settings). The page cannot set the data speed yet (issue 25). Until then, the bot sets the speed in the `Config` defaults from the values in issue 30. The default speed is 800 kHz. Some 12 V strings use 400 kHz (PRD hard limit 9). At 400 kHz, a frame of 500 pixels takes about 30 ms (source: PRD hard limit 9).
 
 If the colours are wrong, change the colour order first. If the pixels flicker, check the ground, the data resistor and the speed.
 
@@ -125,13 +125,15 @@ The firmware has a power limiter (`tree-core`, `power.rs`). It estimates the cur
 - The limiter models each colour channel as 20 mA at full value. One pixel is then 60 mA at full white. It does not know the voltage of your string.
 - At the default, a white frame of 500 pixels is scaled to about 7 % (formula: 2,000 mA / 30,000 mA). This is safe and dim. Raise the limit after the measurement.
 
+The page cannot set `current_limit_ma` yet (issue 25). Until then, the bot changes the default in `Config`, and Tomasz flashes the new firmware.
+
 How to set the limit after the measurement:
 
-1. Find the real current limit of the PSU: `I_real = 0.8 x I_rated` (the 20 % reserve).
+1. Find the real current limit of the PSU: `I_real = I_rated / 1.2` (the 20 % reserve, as in section 4.1).
 2. Find the measured current of one pixel: `I_pixel` in mA.
 3. Set `current_limit_ma = I_real x 60 / I_pixel`. The factor 60 is the pixel current in the limiter model.
 
-The formula holds when the current is in proportion to the colour values. Check it with the test in section 6.
+The formula holds when the current is in proportion to the colour values. Check it with the test in section 6. The field is a 16-bit value, so the highest limit is 65,535 mA.
 
 ### 4.5 Wire and voltage drop
 
@@ -156,7 +158,7 @@ The current limit of a wire depends on the insulation, the temperature and the b
 ### 4.6 Fuses
 
 - Use one main fuse after the PSU. Its rating is below the PSU rating and below the weakest wire.
-- Use one fuse for each feed. A good first plan is a feed for each 50 to 100 pixels on a 5 V string (see `docs/placement.md`, section 5, estimate).
+- Use one fuse for each feed. A good first plan is a feed for each 50 pixels on a 5 V string and for each 100 pixels on a 12 V string (see [placement](placement.md), section 5, estimate).
 - Rate each feed fuse above the estimated feed current at full white and below the wire limit.
 - Use fuses that are rated for the supply voltage and for DC.
 
@@ -178,14 +180,15 @@ Do this on the bench with 50 pixels (section 7). Do not measure the full tree fi
 
 1. Turn the PSU off. Connect the fused +V wire to the meter. Connect the meter output to the string +V. The meter is in series. Use the correct meter socket and range. A wrong socket can blow the meter fuse.
 2. Check the wiring with the safety list (section 8).
-3. Turn the PSU on. The pixels must be dark or low. Write the idle current.
-4. Send the commands `effect solid`, `color a ffffff` and `brightness 30`. Wait 10 seconds. Write the current as `I_30`.
-5. Send `brightness 60`. Write the current as `I_60`.
-6. Check that `I_60` is about two times `I_30`. If not, stop and write the values in issue 31.
-7. Compute `I_full = I_30 / 0.30`. Compute `I_pixel = I_full / 50`.
-8. Optional full white test: raise `current_limit_ma` on the page, send `brightness 100`, and read the current for a few seconds only. Turn the pixels off after the reading. Stay near the PSU. Stop when anything gets hot.
-9. Measure the voltage at the supply and at the last pixel of the string, at the same time, at full white. The difference is the voltage drop. Compare it with section 4.5.
-10. Write all values in issue 31: `I_30`, `I_60`, `I_full`, `I_pixel`, the voltage drop, and a photo of the wiring.
+3. Set the pixel count to 50 on the page (Settings). Keep `current_limit_ma` at the default of 2,000 mA. With a higher pixel count, the limiter scales the frame down, and the values in the next steps are wrong.
+4. Turn the PSU on. The pixels must be dark or low. Write the idle current.
+5. On the page, select the effect `solid`, set colour A to white and set the brightness to 30. You can also send the commands `effect solid`, `color a ffffff` and `brightness 30` to `/api/cmd` (for example `curl -X POST --data 'brightness 30' http://choinka.local/api/cmd`). Wait 10 seconds. Write the current as `I_30`.
+6. Set the brightness to 60. Write the current as `I_60`.
+7. Check that `I_60` is about two times `I_30`. If not, stop and write the values in issue 31.
+8. Compute `I_full = I_30 / 0.30`. Compute `I_pixel = I_full / 50`.
+9. Measure the voltage at the supply and at the last pixel of the string, at the same time, at brightness 60. The difference is the voltage drop. Compare it with section 4.5.
+10. Optional full white test: this needs a `current_limit_ma` above 3,000 mA, thus a new firmware until issue 25 is done. Set the brightness to 100 and read the current and the voltage drop for a few seconds only. Turn the pixels off after the reading. Stay near the PSU. Stop when anything gets hot.
+11. Write all values in issue 31: `I_30`, `I_60`, `I_full`, `I_pixel`, the voltage drop, and a photo of the wiring.
 
 The bot uses `I_pixel` to set `current_limit_ma` (section 4.4) and to size the PSU for 500 pixels with a 20 % reserve.
 
@@ -198,7 +201,7 @@ Test a short piece before you wire the whole tree. A fault then costs little.
 3. Look at the wiring twice. Check the polarity of the capacitor, the PSU and the pixels.
 4. Power the ESP32 from USB first. Check that the hotspot `Choinka` appears.
 5. Turn the PSU on. The pixels must light in the right order, from pixel 0.
-6. Set the pixel count to 50 on the page. Set the colour order. Check red, green and blue.
+6. Set the pixel count to 50 on the page. Set the colour order. Check red, green and blue. If the pixels flicker, the data speed can be wrong (section 3).
 7. Run all effects. Look for flicker or wrong colours at the end of the string.
 8. Measure the current (section 6).
 9. Touch the fuse holder, the wires, the PSU and the capacitor after 10 minutes at 30 % brightness. They must not be hot. Turn off at once if one part is hot.

@@ -127,7 +127,7 @@ pixels_per_m   = N / H = ____ pixels per metre of height
 Voltage        = 5 V / 12 V
 Injection      = start of each string, far end, and mid points as in section 5
 Start pixel    = base, next to the controller, visible from the outside
-Spiral sense   = counter-clockwise (model default) / clockwise (from above)
+Spiral sense   = counter-clockwise (model default) / clockwise, seen from above
 ```
 
 Hang the wire only after `L` and `L_needed` are close. If they differ a lot, change `d` first, not the pitch.
