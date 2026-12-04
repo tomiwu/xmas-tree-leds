@@ -8,6 +8,7 @@ use crate::config::Config;
 use crate::effect::{EFFECTS, Effect, Params, find_effect, render};
 use crate::frame::{Frame, FrameError, MAX_PIXELS, PixelPos};
 use crate::ports::{KvStore, PixelSink, StoreError};
+use crate::power::{effective_percent, limit_power};
 use crate::storage::{CONFIG_LEN, decode_config, encode_config};
 
 /// The key of the saved `Config` in the `KvStore`.
@@ -17,6 +18,10 @@ pub const CONFIG_KEY: &str = "config";
 const MAX_SPEED: f32 = 1.0;
 
 const DEFAULT_SPEED: u8 = 25;
+
+/// The estimated current of one channel at value 255, in milliamperes. This is
+/// an estimate for a WS2811 pixel. Tomasz measures the real value in issue 31.
+const MA_PER_CHANNEL_FULL: u16 = 20;
 
 /// The engine wraps the time at this period. At the speed percent `p`, an
 /// effect does `p * MAX_SPEED` cycles in the period. This is a whole number,
@@ -232,7 +237,22 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
         self.execute(crate::command::parse(line)?)
     }
 
-    /// Render one frame for the time `now_ms` and send it to the sink.
+    /// Apply the brightness, the cap and the soft start. Then apply the power
+    /// limiter. `now_ms` is the time since the boot.
+    fn limit_output(&mut self, now_ms: u64) {
+        let percent = effective_percent(self.brightness, self.config.brightness_cap, now_ms);
+        for pixel in self.frame.pixels_mut() {
+            *pixel = scale(*pixel, percent);
+        }
+        limit_power(
+            &mut self.frame,
+            MA_PER_CHANNEL_FULL,
+            self.config.current_limit_ma,
+        );
+    }
+
+    /// Render one frame for the time `now_ms` and send it to the sink. The time
+    /// is the number of milliseconds since the boot. The soft start uses it.
     pub fn tick(&mut self, now_ms: u64) {
         if self.on {
             render(
@@ -242,9 +262,7 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
                 effect_seconds(now_ms),
                 &self.params,
             );
-            for pixel in self.frame.pixels_mut() {
-                *pixel = scale(*pixel, self.brightness);
-            }
+            self.limit_output(now_ms);
         } else {
             self.frame.fill(Rgb::BLACK);
         }
@@ -255,8 +273,12 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::power::estimate_ma;
     use crate::testing::{FakeSink, FakeStore};
     use proptest::prelude::*;
+
+    /// A time after the soft start. The effect time is zero here.
+    const T0: u64 = TIME_WRAP_MS;
 
     fn positions() -> [PixelPos; 3] {
         [
@@ -284,10 +306,10 @@ mod tests {
     fn changing_the_effect_changes_the_frame() {
         let mut engine = engine();
         engine.execute_line("color a ff0000").unwrap();
-        engine.tick(0);
+        engine.tick(T0);
         assert_eq!(last_frame(&engine), [Rgb::new(255, 0, 0); 3]);
         engine.execute_line("effect rainbow_height").unwrap();
-        engine.tick(0);
+        engine.tick(T0);
         let rainbow = last_frame(&engine).to_vec();
         assert_eq!(rainbow[0], Rgb::new(255, 0, 0));
         assert_ne!(rainbow[1], rainbow[0]);
@@ -298,14 +320,65 @@ mod tests {
     fn brightness_scales_and_off_gives_black() {
         let mut engine = engine();
         engine.execute_line("brightness 50").unwrap();
-        engine.tick(0);
+        engine.tick(T0);
         assert_eq!(last_frame(&engine), [Rgb::new(127, 127, 127); 3]);
         engine.execute_line("off").unwrap();
-        engine.tick(10);
+        engine.tick(T0 + 10);
         assert_eq!(last_frame(&engine), [Rgb::BLACK; 3]);
         engine.execute_line("on").unwrap();
-        engine.tick(20);
+        engine.tick(T0 + 20);
         assert_eq!(last_frame(&engine)[0], Rgb::new(127, 127, 127));
+    }
+
+    fn engine_with(config: Config) -> Engine<FakeSink, FakeStore> {
+        let mut engine = engine();
+        engine
+            .set_config(Config {
+                pixel_count: 3,
+                ..config
+            })
+            .unwrap();
+        engine
+    }
+
+    #[test]
+    fn the_power_limiter_scales_the_frame_before_the_output() {
+        let mut engine = engine_with(Config {
+            current_limit_ma: 20,
+            ..Config::default()
+        });
+        engine.tick(T0);
+        let pixel = last_frame(&engine)[0];
+        assert_eq!(pixel, Rgb::new(28, 28, 28));
+        assert!(estimate_ma(engine.sink().frames.last().unwrap(), MA_PER_CHANNEL_FULL) <= 20);
+    }
+
+    #[test]
+    fn the_brightness_cap_limits_the_user_brightness() {
+        let mut engine = engine_with(Config {
+            brightness_cap: 40,
+            ..Config::default()
+        });
+        engine.tick(T0);
+        assert_eq!(last_frame(&engine)[0], Rgb::new(102, 102, 102));
+        engine.execute_line("brightness 20").unwrap();
+        engine.tick(T0 + 10);
+        assert_eq!(last_frame(&engine)[0], Rgb::new(51, 51, 51));
+    }
+
+    #[test]
+    fn the_soft_start_raises_the_brightness_in_one_second() {
+        let mut engine = engine();
+        for now in [0, 500, 1000, 2000] {
+            engine.tick(now);
+        }
+        let levels: std::vec::Vec<u8> = engine
+            .sink()
+            .frames
+            .iter()
+            .map(|f| f.pixels()[0].r)
+            .collect();
+        assert_eq!(levels, [0, 127, 255, 255]);
     }
 
     #[test]
@@ -313,11 +386,11 @@ mod tests {
         let mut engine = engine();
         engine.execute_line("effect rainbow_height").unwrap();
         engine.execute_line("speed 0").unwrap();
-        engine.tick(0);
-        engine.tick(5000);
+        engine.tick(T0);
+        engine.tick(T0 + 5000);
         assert_eq!(engine.sink().frames[0], engine.sink().frames[1]);
         engine.execute_line("speed 100").unwrap();
-        engine.tick(250);
+        engine.tick(T0 + 250);
         assert_ne!(engine.sink().frames[2], engine.sink().frames[0]);
     }
 
