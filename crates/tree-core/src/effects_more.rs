@@ -39,7 +39,7 @@ const SWEEP_SPAN: f32 = 3.5;
 /// The sweep plane is this part of `scale` thick on each side.
 const SWEEP_THICKNESS: f32 = 0.25;
 
-/// The candy stripes go this many times around the tree.
+/// The tree has this many red stripes and this many white stripes around it.
 const CANDY_STRIPES: f32 = 4.0;
 
 const CANDY_RED: Rgb = Rgb::new(255, 0, 0);
@@ -155,8 +155,9 @@ pub fn sweep(pos: Vec3, t: f32, params: &Params) -> Rgb {
     blend(params.color_b, params.color_a, closeness)
 }
 
-/// Red and white stripes go around the tree like a spiral. One stripe turn takes
-/// `scale` of height. The colours A and B are not used.
+/// Red and white stripes go around the tree like a spiral. At one angle, the
+/// pattern repeats in each `scale` of height. One stripe goes once around the
+/// tree in 4 * `scale` of height. The colours A and B are not used.
 pub fn candy(pos: Vec3, t: f32, params: &Params) -> Rgb {
     let phase = turns(pos) * CANDY_STRIPES + per_scale(pos.z, params) - t * params.speed;
     if fract(phase) < 0.5 {
@@ -245,12 +246,8 @@ mod tests {
         assert!((5..=7).contains(&lit.len()), "lit: {lit:?}");
         assert!(lit.windows(2).all(|w| w[1] - w[0] == 10.0));
         let fallen: std::vec::Vec<f32> = lit.iter().map(|z| z - 200.0).collect();
-        for z in (0..400).map(|i| i as f32 * 10.0 + 4000.0) {
-            assert_eq!(
-                flake(z - 4000.0, 0.05),
-                fallen.contains(&(z - 4000.0)),
-                "z {z}"
-            );
+        for z in (0..400).map(|i| i as f32 * 10.0) {
+            assert_eq!(flake(z, 0.05), fallen.contains(&z), "z {z}");
         }
         assert_eq!(
             at(snow, 10.0, 10.0, 0.0, 0.0),
@@ -290,17 +287,23 @@ mod tests {
         let first = |x: f32| at(twinkle, x, 0.0, 0.0, 0.0);
         assert_eq!(first(5.0), first(5.0));
         assert!((0..50).any(|x| first(x as f32) != first(0.0)));
-        assert_eq!(
-            at(twinkle, 1.0, 2.0, 3.0, 0.0),
-            twinkle(
-                Vec3::new(1.0, 2.0, 3.0),
-                0.0,
-                &Params {
-                    seed: 7,
-                    ..params()
-                }
-            )
-        );
+    }
+
+    #[test]
+    fn twinkle_table() {
+        // The pixel is dark at the start of its cycle and bright at the middle.
+        let hash = position_hash(Vec3::new(100.0, 200.0, 300.0), 7);
+        let (phase, rate) = (unit_hash(hash), 0.5 + unit_hash(mix32(hash, 1)));
+        let when = |cycle: f32| (cycle - phase) / rate;
+        assert!(close(at(twinkle, 100.0, 200.0, 300.0, when(1.0)), B));
+        assert!(close(at(twinkle, 100.0, 200.0, 300.0, when(1.5)), A));
+        assert!(close(at(twinkle, 100.0, 200.0, 300.0, when(2.0)), B));
+        let other = Params {
+            seed: 8,
+            ..params()
+        };
+        let pos = Vec3::new(100.0, 200.0, 300.0);
+        assert_ne!(twinkle(pos, when(1.5), &other), A);
     }
 
     #[test]
