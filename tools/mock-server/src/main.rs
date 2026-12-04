@@ -158,6 +158,12 @@ mod tests {
         let (status, body) = request(addr, "GET", "/", "");
         assert_eq!(status, 200);
         assert!(text(&body).contains("<html"));
+        let (status, body) = request(addr, "GET", "/app.css", "");
+        assert_eq!(status, 200);
+        assert!(text(&body).contains(":root"));
+        let (status, body) = request(addr, "GET", "/app.js", "");
+        assert_eq!(status, 200);
+        assert!(text(&body).contains("/api/cmd"));
         let (status, body) = request(addr, "GET", "/phone-test", "");
         assert_eq!(status, 200);
         assert!(text(&body).contains("getUserMedia"));

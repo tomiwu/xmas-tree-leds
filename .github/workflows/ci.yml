@@ -60,6 +60,7 @@ jobs:
           toolchain: ${{ env.RUST_VERSION }}
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace
+      - run: scripts/web-size.sh
 
   coverage:
     name: coverage

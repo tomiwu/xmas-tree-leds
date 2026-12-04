@@ -10,9 +10,13 @@ use tree_core::{
 use crate::sink::LastFrameSink;
 
 const INDEX_HTML: &str = include_str!("../../../web/index.html");
+const APP_CSS: &str = include_str!("../../../web/app.css");
+const APP_JS: &str = include_str!("../../../web/app.js");
 const PHONE_TEST_HTML: &str = include_str!("phone-test.html");
 
 const HTML: &str = "text/html; charset=utf-8";
+const CSS: &str = "text/css; charset=utf-8";
+const JS: &str = "text/javascript; charset=utf-8";
 const JSON: &str = "application/json";
 const BINARY: &str = "application/octet-stream";
 
@@ -123,6 +127,8 @@ impl App {
     fn route(&mut self, method: &Method, path: &str, body: &str) -> Answer {
         match (method, path) {
             (Method::Get, "/") => Answer::new(200, HTML, INDEX_HTML),
+            (Method::Get, "/app.css") => Answer::new(200, CSS, APP_CSS),
+            (Method::Get, "/app.js") => Answer::new(200, JS, APP_JS),
             (Method::Get, "/phone-test") => Answer::new(200, HTML, PHONE_TEST_HTML),
             _ => self.route_api(method, path, body),
         }
@@ -185,6 +191,69 @@ mod tests {
         let answer = get(&mut App::new(), "/");
         assert_eq!((answer.status, answer.content_type), (200, HTML));
         assert!(text(&answer).contains("<html"));
+    }
+
+    #[test]
+    fn page_files_are_served_with_their_types() {
+        let mut app = App::new();
+        let css = get(&mut app, "/app.css");
+        assert_eq!((css.status, css.content_type), (200, CSS));
+        assert!(text(&css).contains(":root"));
+        let js = get(&mut app, "/app.js");
+        assert_eq!((js.status, js.content_type), (200, JS));
+        assert!(text(&js).contains("/api/cmd"));
+    }
+
+    #[test]
+    fn page_loads_its_files_and_the_state() {
+        let mut app = App::new();
+        let page = get(&mut app, "/");
+        assert!(text(&page).contains(r#"href="/app.css""#));
+        assert!(text(&page).contains(r#"src="/app.js""#));
+        let script = get(&mut app, "/app.js");
+        assert!(text(&script).contains("/api/state"));
+        assert!(text(&script).contains("state.effects"));
+    }
+
+    #[test]
+    fn page_works_offline() {
+        let mut app = App::new();
+        for path in ["/", "/app.css", "/app.js"] {
+            let answer = get(&mut app, path);
+            for word in ["http://", "https://", "//cdn", "@import"] {
+                assert!(!text(&answer).contains(word), "{path} has {word}");
+            }
+        }
+    }
+
+    #[test]
+    fn page_has_the_controls_of_the_issue() {
+        let page = get(&mut App::new(), "/");
+        for id in [
+            "power",
+            "effects",
+            "brightness",
+            "speed",
+            "color-a",
+            "color-b",
+            "status",
+            "ssid",
+            "password",
+            "pixel-count",
+            "order",
+        ] {
+            assert!(text(&page).contains(&format!(r#"id="{id}""#)), "{id}");
+        }
+    }
+
+    #[test]
+    fn page_files_are_at_most_40_kb() {
+        let mut app = App::new();
+        let total: usize = ["/", "/app.css", "/app.js"]
+            .iter()
+            .map(|path| get(&mut app, path).body.len())
+            .sum();
+        assert!(total <= 40 * 1024, "{total} bytes");
     }
 
     #[test]
