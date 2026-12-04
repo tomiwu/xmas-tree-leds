@@ -14,7 +14,7 @@ Status: planning. See `docs/PRD.md`, `docs/overview.md` and `docs/issues.md`.
 ## Safety (read this first)
 
 - Use only a certified low-voltage DC power supply (5 V or 12 V, as your pixels need). Do not work on mains wiring unless you are qualified.
-- Put a fuse on each power feed. Feed the string at several points. See `docs/hardware.md`.
+- Put a fuse on each power feed. Feed the string at several points. See [the hardware guide](docs/hardware.md).
 - Use pixels that are rated for your place (indoor or outdoor).
 - Set the brightness cap. A real tree can burn. Keep lights away from dry branches. Do not leave the tree on when nobody is at home.
 - Connect the grounds of the PSU, the pixels and the ESP32 together.

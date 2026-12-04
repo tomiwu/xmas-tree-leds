@@ -36,6 +36,9 @@ jobs:
       # `firmware` is outside the workspace, so `cargo fmt --all` does not check it.
       # rustfmt follows the `mod` items from `main.rs`.
       - run: rustfmt --edition 2024 --check firmware/build.rs firmware/src/main.rs
+      # Check the relative links in the Markdown files (issue 22).
+      - run: scripts/check-links.test.sh
+      - run: scripts/check-links.sh
 
   clippy:
     name: clippy
