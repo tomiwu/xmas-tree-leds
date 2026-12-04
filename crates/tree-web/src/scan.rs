@@ -4,9 +4,7 @@
 //! the blob of each frame. It does not keep the pictures, except the darkest one. At the end
 //! it cuts the slots and gives one blob for each pixel.
 
-use tree_mapping::{
-    FLASH_MIN_STEP, FrameInfo, GrayImage, cut_slots, find_blob, fit_size, mean_gray, rgba_to_gray,
-};
+use tree_mapping::{FrameInfo, GrayImage, cut_slots, find_blob, fit_size, mean_gray, rgba_to_gray};
 use wasm_bindgen::prelude::*;
 
 /// The darkest frame so far. The finder subtracts it from each frame.
@@ -85,18 +83,16 @@ impl Scanner {
 impl Scanner {
     fn add_frame(&mut self, time_s: f64, image: &GrayImage, gray: &[u8]) {
         let mean = mean_gray(gray);
-        let blob = self.find(mean, image);
+        let blob = self.find(image);
         self.keep_dark(mean, gray);
         self.frames.push(FrameInfo { time_s, mean, blob });
     }
 
-    /// Find the blob of a frame. A flash frame is much brighter than the dark frame and
-    /// has no blob.
-    fn find(&self, mean: f32, image: &GrayImage) -> Option<tree_mapping::Blob> {
-        let dark = self
-            .dark
-            .as_ref()
-            .filter(|d| mean - d.mean < FLASH_MIN_STEP)?;
+    /// Find the blob of a frame against the darkest frame so far. The first frame has no
+    /// blob. The mean does not stop the search: the camera exposure can drift during the
+    /// scan. `cut_slots` does not use the frames of the flashes.
+    fn find(&self, image: &GrayImage) -> Option<tree_mapping::Blob> {
+        let dark = self.dark.as_ref()?;
         let (w, h) = self.size?;
         find_blob(&GrayImage::new(w, h, &dark.pixels)?, image)
     }
@@ -134,6 +130,12 @@ mod tests {
 
     /// Play a scan of `pixels` pixels. Pixel `i` is at (10 + i, 20 + i).
     fn play(scanner: &mut Scanner, pixels: u32, slot_ms: u32) {
+        play_with_levels(scanner, pixels, slot_ms, 8);
+    }
+
+    /// Play a scan. The background has the level 8 before the first flash and the level
+    /// `slot_level` after it.
+    fn play_with_levels(scanner: &mut Scanner, pixels: u32, slot_ms: u32, slot_level: u8) {
         let slot = f64::from(slot_ms) / 1000.0;
         let flash_end = 1.5;
         let end_start = flash_end + f64::from(pixels) * slot + 0.5;
@@ -144,7 +146,12 @@ mod tests {
             let spot = (0.0..f64::from(pixels))
                 .contains(&index)
                 .then(|| (10 + index as u32, 20 + index as u32));
-            let rgba = frame(if flash { 200 } else { 8 }, spot);
+            let level = match (flash, t < 1.0) {
+                (true, _) => 200,
+                (false, true) => 8,
+                (false, false) => slot_level,
+            };
+            let rgba = frame(level, spot);
             assert!(scanner.push_rgba(t, W, H, &rgba));
         }
     }
@@ -160,6 +167,14 @@ mod tests {
             assert!((point[1] - (20 + i) as f32).abs() < 0.5, "v of pixel {i}");
             assert!(point[2] > 0.0, "score of pixel {i}");
         }
+    }
+
+    #[test]
+    fn an_exposure_drift_does_not_hide_the_pixels() {
+        let mut scanner = Scanner::new(20, 120);
+        play_with_levels(&mut scanner, 20, 120, 14);
+        let result = scanner.finish().unwrap();
+        assert!(result.chunks(3).all(|point| point[2] > 0.0));
     }
 
     #[test]

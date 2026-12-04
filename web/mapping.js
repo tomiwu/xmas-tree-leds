@@ -98,7 +98,8 @@ export async function startLive(plan, progress, canvas) {
   const read = frameReader(video, scanner, canvas);
   let running = true;
   const loop = eachFrame(video, (now, m) => {
-    read(m.captureTime ?? now / 1000);
+    // `captureTime` and `now` are in milliseconds. The scanner uses seconds.
+    read((m.captureTime ?? now) / 1000);
     progress(0, scanner.frame_count());
   }, () => !running);
   return {
