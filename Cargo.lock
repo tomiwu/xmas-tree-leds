@@ -498,6 +498,9 @@ dependencies = [
 [[package]]
 name = "tree-mapping"
 version = "0.1.0"
+dependencies = [
+ "tree-core",
+]
 
 [[package]]
 name = "tree-web"

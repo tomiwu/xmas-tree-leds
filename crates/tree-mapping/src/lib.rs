@@ -3,7 +3,11 @@
 //! This crate runs on the host and in WASM. It uses the standard library.
 
 pub mod blob;
+pub mod combine;
+pub mod fill;
+pub mod map;
 pub mod sync;
 
 pub use blob::{Blob, GrayImage, MIN_SCORE, RADIUS, find_blob};
+pub use map::{MAX_VIEWS, MIN_VIEWS, MapError, Mapping, Report, Scene, View, map_views};
 pub use sync::{FLASH_MIN_STEP, find_sync};
