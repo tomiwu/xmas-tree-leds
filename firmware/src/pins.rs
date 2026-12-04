@@ -12,12 +12,12 @@ pub const DATA_GPIO: u8 = 16;
 
 /// Take the data pin out of the pin set. It must be the pin of `DATA_GPIO`.
 #[cfg(feature = "esp32s3")]
-pub fn data_pin(pins: Pins) -> AnyOutputPin {
-    pins.gpio5.downgrade_output()
+pub fn data_pin(pins: Pins) -> AnyOutputPin<'static> {
+    pins.gpio5.degrade_output()
 }
 
 /// Take the data pin out of the pin set. It must be the pin of `DATA_GPIO`.
 #[cfg(not(feature = "esp32s3"))]
-pub fn data_pin(pins: Pins) -> AnyOutputPin {
-    pins.gpio16.downgrade_output()
+pub fn data_pin(pins: Pins) -> AnyOutputPin<'static> {
+    pins.gpio16.degrade_output()
 }

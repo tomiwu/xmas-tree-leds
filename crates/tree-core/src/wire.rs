@@ -97,9 +97,13 @@ fn bit_period_ns(speed: DataSpeed) -> u32 {
 }
 
 /// Return the time to send one frame in microseconds, with the reset gap.
+/// The result saturates at `u32::MAX` for a very large pixel count.
 pub fn frame_airtime_us(speed: DataSpeed, pixels: usize) -> u32 {
-    let bits = pixels as u32 * BITS_PER_PIXEL;
-    bits * bit_period_ns(speed) / 1000 + RESET_US
+    let bits = (pixels as u64).saturating_mul(u64::from(BITS_PER_PIXEL));
+    let data_us = bits.saturating_mul(u64::from(bit_period_ns(speed))) / 1000;
+    u32::try_from(data_us)
+        .unwrap_or(u32::MAX)
+        .saturating_add(RESET_US)
 }
 
 /// Return the time between two frames in milliseconds. It is the frame
@@ -193,6 +197,12 @@ mod tests {
         let slow = frame_airtime_us(DataSpeed::Khz400, 500);
         assert_eq!(fast, 15_300);
         assert_eq!(slow, 30_300);
+    }
+
+    #[test]
+    fn airtime_does_not_overflow() {
+        assert_eq!(frame_airtime_us(DataSpeed::Khz400, usize::MAX), u32::MAX);
+        assert!(frame_period_ms(DataSpeed::Khz400, 100_000) > 6_000);
     }
 
     #[test]

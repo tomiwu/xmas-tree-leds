@@ -51,7 +51,7 @@ fn main() -> Result<(), EspError> {
     let store = NvsStore::new(partition.clone())?;
     let hotspot_password = load_hotspot_password(&store, DEFAULT_HOTSPOT_PASSWORD)
         .expect("build.rs checks the default hotspot password");
-    let pixels = RmtPixels::new(peripherals.rmt.channel0, pins::data_pin(peripherals.pins))?;
+    let pixels = RmtPixels::new(peripherals.rmt, pins::data_pin(peripherals.pins))?;
     log::info!("pixels: data on GPIO {}", pins::DATA_GPIO);
     let positions = spiral_positions(&DEFAULT_TREE).expect("the default tree is valid");
     let render_store = NvsStore::new(partition.clone())?;

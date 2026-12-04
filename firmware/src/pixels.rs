@@ -1,6 +1,10 @@
 //! The pixel output. It sends the WS2811 data with the RMT block and runs the
 //! render task. The pulse times are in `tree_core::wire`.
 
+// `rmt::TxRmtDriver` is the legacy RMT driver (feature `rmt-legacy`). PRD D3
+// and issue #10 select it. ESP-IDF 6 removes it: then move to `TxChannelDriver`.
+#![allow(deprecated)]
+
 use std::io;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
@@ -8,9 +12,7 @@ use std::time::{Duration, Instant};
 
 use esp_idf_svc::hal::gpio::AnyOutputPin;
 use esp_idf_svc::hal::rmt::config::TransmitConfig;
-use esp_idf_svc::hal::rmt::{
-    CHANNEL0, PinState, Pulse, PulseTicks, TxRmtDriver, VariableLengthSignal,
-};
+use esp_idf_svc::hal::rmt::{PinState, Pulse, PulseTicks, RMT, Symbol, TxRmtDriver};
 use esp_idf_svc::sys::EspError;
 use tree_core::{
     ColorOrder, DataSpeed, Engine, Frame, KvStore, MAX_PIXELS, PixelSink, RMT_TICK_HZ, WireSink,
@@ -23,76 +25,72 @@ const APB_HZ: u32 = 80_000_000;
 /// The stack of the render task in bytes.
 const RENDER_STACK: usize = 8192;
 
-/// The two pulses of one RMT item.
-type Pair = [Pulse; 2];
-
 /// Make one RMT pulse. All tick counts of `tree_core::wire` fit 15 bits.
 fn pulse(level: PinState, ticks: u16) -> Pulse {
     let ticks = PulseTicks::new(ticks).expect("the tick counts fit 15 bits");
     Pulse::new(level, ticks)
 }
 
-/// Make the RMT item of one data bit.
-fn bit_pair(speed: DataSpeed, bit: bool) -> Pair {
+/// Make the RMT symbol of one data bit.
+fn bit_symbol(speed: DataSpeed, bit: bool) -> Symbol {
     let (high, low) = encode_bit(speed, bit);
-    [pulse(PinState::High, high), pulse(PinState::Low, low)]
+    Symbol::new(pulse(PinState::High, high), pulse(PinState::Low, low))
 }
 
-/// Make the RMT item of the reset gap. The line is low for the whole gap.
-fn reset_pair() -> Pair {
+/// Make the RMT symbol of the reset gap. The line is low for the whole gap.
+fn reset_symbol() -> Symbol {
     let gap = reset_ticks();
-    [pulse(PinState::Low, gap), pulse(PinState::Low, gap)]
+    Symbol::new(pulse(PinState::Low, gap), pulse(PinState::Low, gap))
+}
+
+/// Return the RMT symbols of the wire bytes, most significant bit first.
+/// The last symbol is the reset gap. The RMT interrupt reads the symbols one
+/// by one, thus a frame needs no signal buffer.
+fn symbols(
+    bytes: &[u8],
+    zero: Symbol,
+    one: Symbol,
+    reset: Symbol,
+) -> impl Iterator<Item = Symbol> + Send + '_ {
+    bytes
+        .iter()
+        .flat_map(|byte| (0..8).rev().map(move |shift| (byte >> shift) & 1 == 1))
+        .map(move |bit| if bit { one } else { zero })
+        .chain(std::iter::once(reset))
 }
 
 /// The WS2811 output on one RMT channel.
 pub struct RmtPixels {
     driver: TxRmtDriver<'static>,
     order: ColorOrder,
-    zero: Pair,
-    one: Pair,
-    reset: Pair,
+    zero: Symbol,
+    one: Symbol,
+    reset: Symbol,
     bytes: Vec<u8>,
 }
 
 impl RmtPixels {
-    /// Make the output on `pin`. The RMT tick is 50 ns.
-    pub fn new(channel: CHANNEL0, pin: AnyOutputPin) -> Result<Self, EspError> {
+    /// Make the output on RMT channel 0 and `pin`. The RMT tick is 50 ns.
+    pub fn new(rmt: RMT, pin: AnyOutputPin<'static>) -> Result<Self, EspError> {
         let divider = (APB_HZ / RMT_TICK_HZ) as u8;
         let config = TransmitConfig::new().clock_divider(divider);
         let speed = DataSpeed::default();
         Ok(Self {
-            driver: TxRmtDriver::new(channel, pin, &config)?,
+            driver: TxRmtDriver::new(rmt.channel0, pin, &config)?,
             order: ColorOrder::default(),
-            zero: bit_pair(speed, false),
-            one: bit_pair(speed, true),
-            reset: reset_pair(),
+            zero: bit_symbol(speed, false),
+            one: bit_symbol(speed, true),
+            reset: reset_symbol(),
             bytes: vec![0; MAX_PIXELS * 3],
         })
-    }
-
-    /// Make the RMT signal of the wire bytes. The last item is the reset gap.
-    fn signal(&self, len: usize) -> VariableLengthSignal {
-        let mut signal = VariableLengthSignal::with_capacity(len * 8 + 1);
-        for byte in &self.bytes[..len] {
-            for shift in (0..8).rev() {
-                let pair = if (byte >> shift) & 1 == 1 {
-                    &self.one
-                } else {
-                    &self.zero
-                };
-                signal.push(pair).expect("the signal has room");
-            }
-        }
-        signal.push(&self.reset).expect("the signal has room");
-        signal
     }
 }
 
 impl PixelSink for RmtPixels {
     fn write_frame(&mut self, frame: &Frame) {
         let len = self.order.write_frame(frame.pixels(), &mut self.bytes);
-        let signal = self.signal(len);
-        if let Err(error) = self.driver.start_blocking(&signal) {
+        let signal = symbols(&self.bytes[..len], self.zero, self.one, self.reset);
+        if let Err(error) = self.driver.start_iter_blocking(signal) {
             log::warn!("pixels: send failed: {error}");
         }
     }
@@ -101,8 +99,8 @@ impl PixelSink for RmtPixels {
 impl WireSink for RmtPixels {
     fn set_wire(&mut self, order: ColorOrder, speed: DataSpeed) {
         self.order = order;
-        self.zero = bit_pair(speed, false);
-        self.one = bit_pair(speed, true);
+        self.zero = bit_symbol(speed, false);
+        self.one = bit_symbol(speed, true);
     }
 }
 
