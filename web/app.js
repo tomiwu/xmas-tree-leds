@@ -2,6 +2,9 @@
 
 const $ = (id) => document.getElementById(id);
 const POLL_MS = 3000;
+/** Keep an error on the screen for this time. The next poll does not hide it at once. */
+const ERROR_HOLD_MS = 6000;
+let errorUntil = 0;
 
 /** Send one text command. Return the new state, or throw an Error with the reason. */
 async function send(line) {
@@ -80,17 +83,26 @@ function show(state) {
   showEffects(state);
   showSliders(state);
   showSettings(state);
-  setStatus(describe(state), false);
+  if (Date.now() >= errorUntil) {
+    setStatus(describe(state), false);
+  }
   return state;
 }
 
 function fail(error) {
   setStatus(error.message, true);
+  errorUntil = Date.now() + ERROR_HOLD_MS;
+}
+
+/** A command that works removes the old error at once. */
+function done(state) {
+  errorUntil = 0;
+  return show(state);
 }
 
 /** Run a command and show the result. A failure shows the reason. */
 function command(line) {
-  return send(line).then(show).catch(fail);
+  return send(line).then(done).catch(fail);
 }
 
 function refresh() {
