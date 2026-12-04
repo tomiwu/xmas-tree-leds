@@ -13,6 +13,8 @@ const TWIN_RATIO: f32 = 0.8;
 const NOISE_FLOOR: f32 = 0.5;
 /// The centroid ignores values below the background plus this number of noise units.
 const WEIGHT_SIGMAS: f32 = 2.0;
+/// The number of steps that move the window to the centre of a saturated spot.
+const RECENTRE_STEPS: usize = 4;
 
 /// A grayscale image with 8 bits for each pixel.
 #[derive(Clone, Copy, Debug)]
@@ -117,6 +119,28 @@ impl Field {
         self.distance_squared(i, centre) <= RADIUS * RADIUS
     }
 
+    /// Move from the first maximum to the centre of the spot.
+    ///
+    /// A saturated spot has a flat top. The first maximum is then on the edge of the
+    /// top, not at the centre. Each step takes the centroid of the values above half
+    /// of the peak height. The floor is always below the start value, so the first
+    /// step has a weight. A flat top with a radius above `RADIUS` still fails the
+    /// twin check.
+    fn recentre(&self, start: usize) -> usize {
+        let floor = self.v[start] - (self.v[start] / 2.0).max(NOISE_FLOOR);
+        (0..RECENTRE_STEPS).fold(start, |centre, _| {
+            self.index_of(self.centroid(centre, floor), centre)
+        })
+    }
+
+    /// Index of the pixel nearest to `(u, v)`. Return `fallback` when the point is not finite.
+    fn index_of(&self, (u, v): (f32, f32), fallback: usize) -> usize {
+        if !(u.is_finite() && v.is_finite()) {
+            return fallback;
+        }
+        v.round() as usize * self.w + u.round() as usize
+    }
+
     fn stats_outside(&self, centre: usize) -> Stats {
         let values: Vec<f32> = (0..self.v.len())
             .filter(|&i| !self.near(i, centre))
@@ -152,15 +176,16 @@ fn stats(values: &[f32]) -> Stats {
 
 /// Find the blob of a lit pixel.
 ///
-/// Steps: subtract the dark frame, blur 3x3, find the brightest point, and take the
-/// weighted centroid inside `RADIUS`. Return `None` when the images differ in size,
-/// when the score is below `MIN_SCORE`, or when a second peak is almost as high.
+/// Steps: subtract the dark frame, blur 3x3, find the brightest point, move it to the
+/// centre of a saturated spot, and take the weighted centroid inside `RADIUS`. Return
+/// `None` when the images differ in size, when the score is below `MIN_SCORE`, or when
+/// a second peak is almost as high.
 pub fn find_blob(dark: &GrayImage, lit: &GrayImage) -> Option<Blob> {
     if (dark.width, dark.height) != (lit.width, lit.height) {
         return None;
     }
     let field = Field::difference(dark, lit).blurred();
-    let peak = field.peak();
+    let peak = field.recentre(field.peak());
     let background = field.stats_outside(peak);
     let height = field.v[peak] - background.mean;
     let noise = background.std.max(NOISE_FLOOR);
@@ -196,6 +221,11 @@ mod tests {
     }
 
     fn scene(spots: &[(f32, f32, f32)], noise: f32, seed: u64) -> Vec<u8> {
+        wide_scene(spots, 2.0, noise, seed)
+    }
+
+    /// Gaussian spots with the width `sigma`. Values above 255 saturate.
+    fn wide_scene(spots: &[(f32, f32, f32)], sigma: f32, noise: f32, seed: u64) -> Vec<u8> {
         let mut rng = Lcg(seed);
         let mut out = Vec::with_capacity(W * H);
         for y in 0..H {
@@ -203,7 +233,7 @@ mod tests {
                 let mut value = 20.0 + noise * rng.next();
                 for &(u, v, amp) in spots {
                     let d2 = (x as f32 - u).powi(2) + (y as f32 - v).powi(2);
-                    value += amp * (-d2 / (2.0 * 2.0 * 2.0)).exp();
+                    value += amp * (-d2 / (2.0 * sigma * sigma)).exp();
                 }
                 out.push(value.round().clamp(0.0, 255.0) as u8);
             }
@@ -230,6 +260,36 @@ mod tests {
             assert!((blob.v - v).abs() < 0.5, "v {} vs {}", blob.v, v);
             assert!(blob.score >= MIN_SCORE);
         }
+    }
+
+    #[test]
+    fn finds_the_centre_of_a_saturated_spot() {
+        let dark = scene(&[], 4.0, 1);
+        for (n, &(amp, sigma)) in [(600.0, 2.0), (1000.0, 3.0)].iter().enumerate() {
+            let lit = wide_scene(&[(60.3, 45.7, amp)], sigma, 4.0, 20 + n as u64);
+            let blob = find(&dark, &lit).expect("blob");
+            assert!((blob.u - 60.3).abs() < 0.5, "u {} sigma {}", blob.u, sigma);
+            assert!((blob.v - 45.7).abs() < 0.5, "v {} sigma {}", blob.v, sigma);
+        }
+    }
+
+    #[test]
+    fn two_equal_saturated_spots_give_no_blob() {
+        let dark = scene(&[], 4.0, 1);
+        let lit = wide_scene(&[(30.0, 40.0, 1000.0), (90.0, 40.0, 1000.0)], 3.0, 4.0, 2);
+        assert_eq!(find(&dark, &lit), None);
+    }
+
+    #[test]
+    fn index_of_a_point_that_is_not_finite_is_the_fallback() {
+        let field = Field {
+            w: 4,
+            h: 3,
+            v: vec![0.0; 12],
+        };
+        assert_eq!(field.index_of((2.4, 1.6), 0), 10);
+        assert_eq!(field.index_of((f32::NAN, 1.0), 7), 7);
+        assert_eq!(field.index_of((1.0, f32::INFINITY), 7), 7);
     }
 
     #[test]
