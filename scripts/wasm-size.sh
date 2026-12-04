@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Build tree-web for WASM, run wasm-bindgen and check the gzip size.
 # Usage: scripts/wasm-size.sh [budget_bytes]
-# The default budget is 300 KB (PRD section 7, rule 8).
+# The default budget is 150 KB for the WASM and its JS glue (issue 18). PRD rule 8 gives 300 KB for page and WASM together.
 set -euo pipefail
 
-BUDGET="${1:-307200}"
+BUDGET="${1:-153600}"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
