@@ -5,6 +5,7 @@ use core::str::SplitWhitespace;
 
 use crate::color::Rgb;
 use crate::effect::find_effect;
+use crate::scan::{MAX_SLOT_MS, MIN_SLOT_MS};
 
 /// The two colour slots of an effect.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,7 +27,8 @@ pub enum Command {
     Speed(u8),
     Color(Slot, Rgb),
     Status,
-    ScanStart,
+    /// Start a scan. The number is the slot time in milliseconds.
+    ScanStart(Option<u16>),
     ScanStop,
 }
 
@@ -43,7 +45,7 @@ pub enum ParseError {
     ExtraArgument,
     /// A word is not a whole number.
     BadNumber,
-    /// A whole number is above 100.
+    /// A whole number is above its limit (100, or the slot range of a scan).
     OutOfRange,
     /// The effect name is not in `EFFECTS`.
     UnknownEffect,
@@ -73,7 +75,14 @@ fn parse_word(name: &str, words: &mut Words) -> Result<Command, ParseError> {
         "on" => Ok(Command::On),
         "off" => Ok(Command::Off),
         "status" => Ok(Command::Status),
+        _ => parse_args(name, words),
+    }
+}
+
+fn parse_args(name: &str, words: &mut Words) -> Result<Command, ParseError> {
+    match name {
         "color" => parse_color(words),
+        "scan" => parse_scan(words),
         _ => parse_with_arg(name, words),
     }
 }
@@ -86,7 +95,6 @@ fn arg_parser(name: &str) -> Option<ArgParser> {
         "effect" => Some(parse_effect),
         "brightness" => Some(|w| parse_percent(w).map(Command::Brightness)),
         "speed" => Some(|w| parse_percent(w).map(Command::Speed)),
-        "scan" => Some(parse_scan),
         _ => None,
     }
 }
@@ -146,12 +154,25 @@ fn parse_hex(hex: &str) -> Result<Rgb, ParseError> {
     ))
 }
 
-fn parse_scan(action: &str) -> Result<Command, ParseError> {
-    match action {
-        "start" => Ok(Command::ScanStart),
+fn parse_scan(words: &mut Words) -> Result<Command, ParseError> {
+    match next_word(words)? {
+        "start" => parse_slot_ms(words.next()).map(Command::ScanStart),
         "stop" => Ok(Command::ScanStop),
         _ => Err(ParseError::UnknownScanAction),
     }
+}
+
+/// Parse the optional slot time of `scan start`.
+fn parse_slot_ms(word: Option<&str>) -> Result<Option<u16>, ParseError> {
+    let Some(word) = word else {
+        return Ok(None);
+    };
+    let value: u32 = word.parse().map_err(number_error)?;
+    u16::try_from(value)
+        .ok()
+        .filter(|v| (MIN_SLOT_MS..=MAX_SLOT_MS).contains(v))
+        .map(Some)
+        .ok_or(ParseError::OutOfRange)
 }
 
 #[cfg(test)]
@@ -164,7 +185,8 @@ mod tests {
         assert_eq!(parse("on"), Ok(Command::On));
         assert_eq!(parse("off"), Ok(Command::Off));
         assert_eq!(parse("status"), Ok(Command::Status));
-        assert_eq!(parse("scan start"), Ok(Command::ScanStart));
+        assert_eq!(parse("scan start"), Ok(Command::ScanStart(None)));
+        assert_eq!(parse("scan start 80"), Ok(Command::ScanStart(Some(80))));
         assert_eq!(parse("scan stop"), Ok(Command::ScanStop));
     }
 
@@ -209,6 +231,13 @@ mod tests {
             ("color a gggggg", ParseError::BadColor),
             ("color a +fffff", ParseError::BadColor),
             ("scan now", ParseError::UnknownScanAction),
+            ("scan start x", ParseError::BadNumber),
+            ("scan start 29", ParseError::OutOfRange),
+            ("scan start 2001", ParseError::OutOfRange),
+            ("scan start 70000", ParseError::OutOfRange),
+            ("scan start 99999999999", ParseError::OutOfRange),
+            ("scan start 60 60", ParseError::ExtraArgument),
+            ("scan stop 60", ParseError::ExtraArgument),
         ];
         for (line, error) in cases {
             assert_eq!(parse(line), Err(error), "line {line:?}");
