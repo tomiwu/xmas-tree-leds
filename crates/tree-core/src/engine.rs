@@ -114,6 +114,7 @@ pub struct Engine<S: PixelSink, K: KvStore> {
     brightness: u8,
     speed: u8,
     scanning: bool,
+    now_ms: u64,
 }
 
 impl<S: PixelSink, K: KvStore> Engine<S, K> {
@@ -134,12 +135,19 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
             brightness: 100,
             speed: DEFAULT_SPEED,
             scanning: false,
+            now_ms: 0,
         };
         engine
             .positions
             .extend(positions.iter().copied().take(MAX_PIXELS));
         engine.set_speed(DEFAULT_SPEED);
         engine
+    }
+
+    /// Return the time of the last `tick` in milliseconds since the boot. It is 0
+    /// before the first tick.
+    pub fn now_ms(&self) -> u64 {
+        self.now_ms
     }
 
     /// Return the current `Config`.
@@ -264,6 +272,7 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
     /// Render one frame for the time `now_ms` and send it to the sink. The time
     /// is the number of milliseconds since the boot. The soft start uses it.
     pub fn tick(&mut self, now_ms: u64) {
+        self.now_ms = now_ms;
         if self.on {
             render(
                 &mut self.frame,

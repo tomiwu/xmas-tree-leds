@@ -1,5 +1,7 @@
 //! The routes of the mock server. They do not use the network: tests call them directly.
 
+use std::path::Path;
+
 use tiny_http::Method;
 use tree_core::api::{self, Body, Buffer, Page, Request, Response};
 use tree_core::testing::FakeStore;
@@ -9,8 +11,16 @@ const INDEX_HTML: &str = include_str!("../../../web/index.html");
 const APP_CSS: &str = include_str!("../../../web/app.css");
 const APP_JS: &str = include_str!("../../../web/app.js");
 const PHONE_TEST_HTML: &str = include_str!("phone-test.html");
+const PREVIEW_HTML: &str = include_str!("../../../web/preview.html");
+const PREVIEW_JS: &str = include_str!("../../../web/preview.js");
+
+/// The folder with the WASM files. `scripts/wasm-size.sh` builds them.
+const PKG_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/wasm-pkg");
 
 const HTML: &str = "text/html; charset=utf-8";
+const JS: &str = "text/javascript; charset=utf-8";
+const JSON: &str = "application/json";
+const WASM: &str = "application/wasm";
 
 /// The model tree: 500 pixels on a cone of 2 m height. Lengths are in millimetres.
 const TREE: SpiralParams = SpiralParams {
@@ -83,6 +93,47 @@ fn api_method(method: &Method) -> api::Method {
     }
 }
 
+/// Return the content type of a WASM package file. Other names give `None`.
+fn pkg_type(name: &str) -> Option<&'static str> {
+    match name {
+        "tree_web.js" => Some(JS),
+        "tree_web_bg.wasm" => Some(WASM),
+        _ => None,
+    }
+}
+
+/// Answer for `/pkg/<name>`. Only the two known names are read from `dir`.
+fn read_pkg(dir: &Path, path: &str) -> Answer {
+    let name = path.trim_start_matches("/pkg/");
+    pkg_type(name)
+        .and_then(|kind| Some((kind, std::fs::read(dir.join(name)).ok()?)))
+        .map_or_else(
+            || Answer::new(404, JSON, r#"{"error":"not found"}"#),
+            |(kind, body)| Answer::new(200, kind, body),
+        )
+}
+
+/// The pages that only this server has. They are not in `tree_core::api`.
+const EXTRA_PAGES: [(&str, &str, &str); 3] = [
+    ("/phone-test", HTML, PHONE_TEST_HTML),
+    ("/preview", HTML, PREVIEW_HTML),
+    ("/preview.js", JS, PREVIEW_JS),
+];
+
+/// Answer for a page that only this server has. Other requests give `None`.
+fn extra_answer(method: &Method, path: &str) -> Option<Answer> {
+    if *method != Method::Get {
+        return None;
+    }
+    if path.starts_with("/pkg/") {
+        return Some(read_pkg(Path::new(PKG_DIR), path));
+    }
+    EXTRA_PAGES
+        .iter()
+        .find(|(name, _, _)| *name == path)
+        .map(|&(_, kind, text)| Answer::new(200, kind, text))
+}
+
 /// The engine and the routes.
 pub struct App {
     engine: Engine<NoSink, FakeStore>,
@@ -107,11 +158,11 @@ impl App {
 
     /// Answer one request. `now_ms` is the time since the start of the server.
     /// The engine renders one frame first, so each answer has a fresh frame.
-    /// The routes are in `tree_core::api`. This server adds `/phone-test`.
+    /// The routes are in `tree_core::api`. This server adds `/phone-test`, the preview and `/pkg`.
     pub fn handle(&mut self, now_ms: u64, method: &Method, url: &str, body: &[u8]) -> Answer {
         self.engine.tick(now_ms);
-        if (method, url.split('?').next()) == (&Method::Get, Some("/phone-test")) {
-            return Answer::new(200, HTML, PHONE_TEST_HTML);
+        if let Some(answer) = extra_answer(method, url.split('?').next().unwrap_or_default()) {
+            return answer;
         }
         let request = Request {
             method: api_method(method),
@@ -128,8 +179,6 @@ mod tests {
     use tree_core::EFFECTS;
 
     const CSS: &str = "text/css; charset=utf-8";
-    const JS: &str = "text/javascript; charset=utf-8";
-    const JSON: &str = "application/json";
     const BINARY: &str = "application/octet-stream";
     const T0: u64 = 100_000;
 
@@ -304,5 +353,70 @@ mod tests {
         let mut app = App::new();
         let answer = app.handle(T0, &Method::Put, "/api/state", b"");
         assert_eq!(answer.status, 404);
+    }
+
+    #[test]
+    fn state_has_the_time() {
+        let answer = get(&mut App::new(), "/api/state");
+        assert!(text(&answer).contains(&format!(r#""time_ms":{T0}"#)));
+    }
+
+    #[test]
+    fn preview_page_and_script_are_served() {
+        let mut app = App::new();
+        let page = get(&mut app, "/preview");
+        assert_eq!((page.status, page.content_type), (200, HTML));
+        assert!(text(&page).contains("/preview.js"));
+        let script = get(&mut app, "/preview.js");
+        assert_eq!((script.status, script.content_type), (200, JS));
+        assert!(text(&script).contains("/api/map"));
+    }
+
+    #[test]
+    fn pkg_serves_only_the_two_known_files() {
+        let dir = std::env::temp_dir().join(format!("mock-pkg-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("tree_web_bg.wasm"), b"wasm").unwrap();
+        std::fs::write(dir.join("secret.txt"), b"no").unwrap();
+        let wasm = read_pkg(&dir, "/pkg/tree_web_bg.wasm");
+        assert_eq!((wasm.status, wasm.content_type), (200, WASM));
+        assert_eq!(wasm.body, b"wasm");
+        assert_eq!(read_pkg(&dir, "/pkg/tree_web.js").status, 404);
+        assert_eq!(read_pkg(&dir, "/pkg/secret.txt").status, 404);
+        assert_eq!(read_pkg(&dir, "/pkg/../secret.txt").status, 404);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(get(&mut App::new(), "/pkg/other").status, 404);
+    }
+
+    /// The preview must draw the frame that the controller sends. The test uses
+    /// the same commands and the same time for both.
+    #[test]
+    fn preview_frame_equals_api_frame() {
+        for commands in [
+            vec![],
+            vec!["effect rainbow_height", "brightness 60"],
+            vec!["effect sparkle", "speed 80", "color a 00ff10"],
+            vec!["effect rotating_plane", "color b 0000ff"],
+        ] {
+            let mut app = App::new();
+            let mut preview = tree_web::Preview::new(&[], 500);
+            for line in &commands {
+                post(&mut app, "/api/cmd", line);
+                assert!(preview.run(line));
+            }
+            preview.tick(T0 as f64);
+            assert_eq!(preview.frame_bytes(), get(&mut app, "/api/frame").body);
+        }
+    }
+
+    #[test]
+    fn preview_with_a_saved_map_equals_api_frame() {
+        let positions = tree_positions();
+        let mut map = vec![0u8; tree_core::positions_len(positions.len())];
+        tree_core::encode_positions(&positions, &mut map).unwrap();
+        let mut preview = tree_web::Preview::new(&map, positions.len());
+        preview.tick(T0 as f64);
+        let mut app = App::new();
+        assert_eq!(preview.frame_bytes(), get(&mut app, "/api/frame").body);
     }
 }

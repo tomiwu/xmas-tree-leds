@@ -167,7 +167,12 @@ fn write_effects(w: &mut impl fmt::Write) -> fmt::Result {
 }
 
 /// Write the state as JSON. It has the effect list so that the page can show it.
-fn write_state(w: &mut impl fmt::Write, status: &Status, pixels: usize) -> fmt::Result {
+fn write_state(
+    w: &mut impl fmt::Write,
+    status: &Status,
+    pixels: usize,
+    now_ms: u64,
+) -> fmt::Result {
     write!(
         w,
         concat!(
@@ -183,11 +188,16 @@ fn write_state(w: &mut impl fmt::Write, status: &Status, pixels: usize) -> fmt::
         status.scanning,
     )?;
     write_effects(w)?;
-    write!(w, r#"],"pixels":{pixels}}}"#)
+    write!(w, r#"],"pixels":{pixels},"time_ms":{now_ms}}}"#)
 }
 
 fn state<'a, S: PixelSink, K: KvStore>(engine: &Engine<S, K>, out: &'a mut Buffer) -> Response<'a> {
-    let written = write_state(out, &engine.status(), engine.frame().pixels().len());
+    let written = write_state(
+        out,
+        &engine.status(),
+        engine.frame().pixels().len(),
+        engine.now_ms(),
+    );
     reply(200, JSON, written, out)
 }
 
@@ -361,7 +371,7 @@ mod tests {
             concat!(
                 r#"{{"on":true,"effect":"{}","brightness":100,"speed":25,"#,
                 r#""color_a":"ffffff","color_b":"000000","scanning":false,"#,
-                r#""effects":[{}],"pixels":3}}"#
+                r#""effects":[{}],"pixels":3,"time_ms":0}}"#
             ),
             EFFECTS[0].name,
             names.join(","),
@@ -491,7 +501,7 @@ mod tests {
     #[test]
     fn write_errors_are_returned() {
         let status = engine().status();
-        assert!(write_state(&mut Failing, &status, 3).is_err());
+        assert!(write_state(&mut Failing, &status, 3, 0).is_err());
         assert!(write_effects(&mut Failing).is_err());
     }
 
