@@ -12,7 +12,8 @@ use std::path::Path;
 const USAGE: &str = "usage: qr [--ip]";
 const SSID_KEY: &str = "CHOINKA_HOTSPOT_SSID";
 const PASSWORD_KEY: &str = "CHOINKA_HOTSPOT_PASSWORD";
-const MIN_PASSWORD_LEN: usize = 8;
+/// WPA2 passphrase length in bytes. The firmware `build.rs` uses the same range.
+const PASSWORD_LEN: std::ops::RangeInclusive<usize> = 8..=63;
 
 struct Config {
     ssid: String,
@@ -35,10 +36,8 @@ fn required(get: &impl Fn(&str) -> Option<String>, key: &str) -> Result<String, 
 }
 
 fn check_password(password: &str) -> Result<(), String> {
-    if password.chars().count() < MIN_PASSWORD_LEN {
-        return Err(format!(
-            "{PASSWORD_KEY} needs at least {MIN_PASSWORD_LEN} characters (WPA2)"
-        ));
+    if !PASSWORD_LEN.contains(&password.len()) {
+        return Err(format!("{PASSWORD_KEY} must have 8 to 63 bytes (WPA2)"));
     }
     Ok(())
 }
@@ -107,13 +106,12 @@ mod tests {
         items.iter().map(|s| s.to_string()).collect()
     }
 
-    fn env(pairs: &'static [(&'static str, &'static str)]) -> impl Fn(&str) -> Option<String> {
-        move |key| {
-            pairs
-                .iter()
-                .find(|(k, _)| *k == key)
-                .map(|(_, v)| v.to_string())
-        }
+    fn env(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
+        let pairs: Vec<(String, String)> = pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        move |key| pairs.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone())
     }
 
     fn config() -> Config {
@@ -177,7 +175,25 @@ mod tests {
         let error = read_config(env(&[(SSID_KEY, "Choinka"), (PASSWORD_KEY, "short")]))
             .err()
             .unwrap();
-        assert!(error.contains("at least 8"));
+        assert!(error.contains("8 to 63 bytes"));
+    }
+
+    #[test]
+    fn config_rejects_long_password() {
+        let long = "x".repeat(64);
+        let error = read_config(env(&[(SSID_KEY, "Choinka"), (PASSWORD_KEY, &long)]))
+            .err()
+            .unwrap();
+        assert!(error.contains("8 to 63 bytes"));
+    }
+
+    #[test]
+    fn config_accepts_password_length_limits() {
+        for len in [8, 63] {
+            let password = "x".repeat(len);
+            let config = read_config(env(&[(SSID_KEY, "Choinka"), (PASSWORD_KEY, &password)]));
+            assert_eq!(config.unwrap().password, password);
+        }
     }
 
     #[test]

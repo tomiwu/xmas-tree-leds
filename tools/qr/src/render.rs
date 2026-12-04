@@ -22,6 +22,11 @@ pub fn escape_html(value: &str) -> String {
         .replace('"', "&quot;")
 }
 
+/// Remove the XML declaration so that the SVG can go inside an HTML page.
+fn inline_svg(svg: &str) -> &str {
+    svg.find("<svg").map_or(svg, |start| &svg[start..])
+}
+
 /// Make the print sheet. It shows the SSID but never the password.
 pub fn sheet_html(ssid: &str, page_url: &str, hotspot_svg: &str, page_svg: &str) -> String {
     format!(
@@ -35,6 +40,8 @@ figure svg{{width:100%;height:auto}}</style>\n</head>\n<body>\n\
 </body>\n</html>\n",
         ssid = escape_html(ssid),
         url = escape_html(page_url),
+        hotspot_svg = inline_svg(hotspot_svg),
+        page_svg = inline_svg(page_svg),
     )
 }
 
@@ -74,6 +81,19 @@ mod tests {
         assert!(html.contains("<b>http://choinka.local</b>"));
         assert!(html.contains("<svg id=\"a\"/>"));
         assert!(html.contains("<svg id=\"b\"/>"));
+    }
+
+    #[test]
+    fn sheet_has_no_xml_declaration() {
+        let svg = qr_svg("http://choinka.local").unwrap();
+        let html = sheet_html("Choinka", "http://choinka.local", &svg, &svg);
+        assert!(!html.contains("<?xml"));
+        assert_eq!(html.matches("<svg ").count(), 2);
+    }
+
+    #[test]
+    fn inline_svg_keeps_text_without_svg_tag() {
+        assert_eq!(inline_svg("plain"), "plain");
     }
 
     #[test]
