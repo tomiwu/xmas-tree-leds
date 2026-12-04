@@ -26,7 +26,7 @@ const LEAD_OFF_MS: u64 = 1000;
 /// The time of each flash.
 const FLASH_MS: u64 = 500;
 /// The time between the last pixel and the second flash.
-const TAIL_OFF_MS: u64 = 500;
+pub const TAIL_OFF_MS: u64 = 500;
 
 /// The phase of the scan.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
