@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use esp_idf_svc::http::Method as HttpMethod;
 use esp_idf_svc::http::server::{Configuration, EspHttpConnection, EspHttpServer, Request};
-use esp_idf_svc::io::{EspIOError, Read, Write};
+use esp_idf_svc::io::{EspIOError, Write};
 use esp_idf_svc::mdns::EspMdns;
 use esp_idf_svc::sys::EspError;
 use tree_core::Engine;
@@ -99,7 +99,8 @@ pub fn start_server(engine: &SharedEngine) -> Result<EspHttpServer<'static>, Esp
         lru_purge_enable: true,
         ..Default::default()
     };
-    let mut server = EspHttpServer::new(&config)?;
+    // `new` gives `EspIOError`. It holds the `EspError` of ESP-IDF.
+    let mut server = EspHttpServer::new(&config).map_err(|error| error.0)?;
     for method in [HttpMethod::Get, HttpMethod::Post] {
         let engine = Arc::clone(engine);
         server.fn_handler("/*", method, move |request| serve(&engine, request))?;
