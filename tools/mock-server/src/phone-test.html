@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Phone test</title>
+<style>
+body { font-family: sans-serif; margin: 1em; }
+pre { background: #eee; padding: 0.5em; white-space: pre-wrap; }
+button, input { font-size: 1.2em; margin: 0.3em 0; }
+video { max-width: 100%; background: #000; }
+</style>
+</head>
+<body>
+<h1>Phone test</h1>
+<p>This page checks what the browser can do for the scan. Send a screenshot to Tomasz.</p>
+
+<h2>1. Secure context</h2>
+<pre id="secure">...</pre>
+
+<h2>2. Live camera (getUserMedia)</h2>
+<button id="cam">Start camera</button>
+<pre id="camout">not tried</pre>
+<video id="video" autoplay playsinline muted></video>
+
+<h2>3. Video file capture</h2>
+<input id="file" type="file" accept="video/*" capture="environment">
+<pre id="fileout">no file</pre>
+<video id="clip" controls playsinline></video>
+
+<h2>4. Browser</h2>
+<pre id="agent">...</pre>
+
+<script>
+function show(id, text) {
+  document.getElementById(id).textContent = text;
+}
+
+show("secure", "isSecureContext = " + window.isSecureContext +
+  "\nlocation = " + location.href);
+show("agent", navigator.userAgent);
+
+async function startCamera() {
+  const media = navigator.mediaDevices;
+  if (!media || !media.getUserMedia) {
+    show("camout", "FAIL: navigator.mediaDevices.getUserMedia is missing");
+    return;
+  }
+  try {
+    const stream = await media.getUserMedia({ video: { facingMode: "environment" } });
+    const track = stream.getVideoTracks()[0];
+    const s = track.getSettings();
+    document.getElementById("video").srcObject = stream;
+    show("camout", "OK: " + track.label + " " + s.width + "x" + s.height +
+      " at " + s.frameRate + " fps");
+  } catch (e) {
+    show("camout", "FAIL: " + e.name + ": " + e.message);
+  }
+}
+
+function readFile(event) {
+  const file = event.target.files[0];
+  if (!file) {
+    show("fileout", "no file");
+    return;
+  }
+  const clip = document.getElementById("clip");
+  clip.src = URL.createObjectURL(file);
+  clip.onloadedmetadata = function () {
+    show("fileout", "OK: " + file.name + ", " + file.type + ", " + file.size +
+      " bytes, " + clip.videoWidth + "x" + clip.videoHeight + ", " +
+      clip.duration.toFixed(1) + " s");
+  };
+  clip.onerror = function () {
+    show("fileout", "FAIL: the browser cannot decode " + file.type);
+  };
+}
+
+document.getElementById("cam").addEventListener("click", startCamera);
+document.getElementById("file").addEventListener("change", readFile);
+</script>
+</body>
+</html>

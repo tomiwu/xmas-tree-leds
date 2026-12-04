@@ -5,3 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
+
+[dependencies]
+tiny_http = "=0.12.0"
+tree-core = { version = "0.1.0", path = "../../crates/tree-core", features = ["std"] }
