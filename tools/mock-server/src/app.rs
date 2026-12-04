@@ -438,7 +438,7 @@ mod tests {
         let positions = tree_positions();
         let mut map = vec![0u8; tree_core::positions_len(positions.len())];
         tree_core::encode_positions(&positions, &mut map).unwrap();
-        let mut preview = tree_web::Preview::new(&map, 1);
+        let mut preview = tree_web::Preview::new(&map, positions.len());
         preview.tick(T0 as f64);
         let mut app = App::new();
         assert_eq!(preview.frame_bytes(), get(&mut app, "/api/frame").body);

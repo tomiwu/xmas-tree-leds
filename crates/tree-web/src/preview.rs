@@ -115,13 +115,14 @@ impl Preview {
 #[wasm_bindgen]
 impl Preview {
     /// Make a preview. `map` is a saved position table (`/api/map`). When it is empty or
-    /// not valid, the preview uses the computed spiral with `pixels` pixels.
+    /// not valid, the preview uses the computed spiral with `pixels` pixels. The frame
+    /// always has `pixels` pixels (at most `MAX_PIXELS`), the same as the tree.
     #[wasm_bindgen(constructor)]
     pub fn new(map: &[u8], pixels: usize) -> Preview {
         let positions = saved_positions(map).unwrap_or_else(|| spiral(pixels));
         let mut engine = Engine::new(LastFrame::default(), NoStore, &positions);
         let config = Config {
-            pixel_count: positions.len() as u16,
+            pixel_count: pixels.min(MAX_PIXELS) as u16,
             ..Config::default()
         };
         // The count is at most `MAX_PIXELS`, thus this cannot fail.
@@ -143,7 +144,7 @@ impl Preview {
         self.engine.tick(now_ms.max(0.0) as u64);
     }
 
-    /// Turn the view for a drag of `dx` and `dy` canvas pixels.
+    /// Turn the view for a drag of `dx` and `dy` CSS pixels. The turn is the same on all screens.
     pub fn drag(&mut self, dx: f32, dy: f32) {
         self.camera.drag(dx, dy);
     }
@@ -200,9 +201,25 @@ mod tests {
 
     #[test]
     fn saved_map_is_used() {
-        let mut preview = Preview::new(&map_of(&square()), 500);
+        let mut preview = Preview::new(&map_of(&square()), 3);
+        preview.run("effect solid");
         preview.tick(T0);
         assert_eq!(preview.frame_bytes().len(), 9);
+        assert_eq!(preview.dots(400.0, 300.0).len(), 3 * DOT_VALUES);
+    }
+
+    #[test]
+    fn frame_has_the_pixel_count_of_the_tree() {
+        let mut preview = Preview::new(&map_of(&square()), 5);
+        preview.run("effect solid");
+        preview.tick(T0);
+        let bytes = preview.frame_bytes();
+        assert_eq!(bytes.len(), 15);
+        assert!(bytes[9..].iter().all(|b| *b == 0));
+        assert_eq!(preview.dots(400.0, 300.0).len(), 3 * DOT_VALUES);
+        let mut big = Preview::new(&[], 100_000);
+        big.tick(T0);
+        assert_eq!(big.frame_bytes().len(), 3 * MAX_PIXELS);
     }
 
     #[test]

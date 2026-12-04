@@ -80,10 +80,9 @@ function onMove(event) {
   if (!last) {
     return;
   }
-  const ratio = canvas.width / canvas.clientWidth;
   pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
   if (pointers.size === 1) {
-    preview.drag((event.clientX - last.x) * ratio, (event.clientY - last.y) * ratio);
+    preview.drag(event.clientX - last.x, event.clientY - last.y);
   } else if (pointers.size === 2 && pinchDistance > PINCH_MIN_PX) {
     const now = spread();
     preview.zoom(now / pinchDistance);

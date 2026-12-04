@@ -62,8 +62,12 @@ impl Default for Camera {
 }
 
 impl Camera {
-    /// Turn the camera for a drag of `dx` and `dy` canvas pixels.
+    /// Turn the camera for a drag of `dx` and `dy` pixels. A value that is not a
+    /// finite number does nothing, so that the view cannot become `NaN`.
     pub fn drag(&mut self, dx: f32, dy: f32) {
+        if !(dx.is_finite() && dy.is_finite()) {
+            return;
+        }
         self.yaw = (self.yaw + dx * RADIANS_PER_PX) % core::f32::consts::TAU;
         self.pitch = (self.pitch + dy * RADIANS_PER_PX).clamp(-MAX_PITCH, MAX_PITCH);
     }
@@ -174,6 +178,15 @@ mod tests {
         assert_eq!(camera.pitch, MAX_PITCH);
         camera.drag(0.0, -100_000.0);
         assert_eq!(camera.pitch, -MAX_PITCH);
+    }
+
+    #[test]
+    fn drag_ignores_bad_values() {
+        let mut camera = flat();
+        for (dx, dy) in [(f32::NAN, 0.0), (0.0, f32::NAN), (f32::INFINITY, 1.0)] {
+            camera.drag(dx, dy);
+            assert_eq!(camera, flat());
+        }
     }
 
     #[test]
