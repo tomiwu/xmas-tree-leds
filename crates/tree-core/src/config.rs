@@ -57,7 +57,8 @@ pub struct Config {
     pub data_speed: DataSpeed,
     /// The current limit in milliamperes.
     pub current_limit_ma: u16,
-    /// The highest brightness in percent. The user brightness stays below it.
+    /// The highest brightness in percent. The output brightness is at most
+    /// this value. A value above 100 has the same effect as 100.
     pub brightness_cap: u8,
     pub wifi_mode: WifiMode,
     /// The device name. It has at most `NAME_MAX` bytes.
