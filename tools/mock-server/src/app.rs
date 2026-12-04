@@ -4,6 +4,7 @@ use std::path::Path;
 
 use tiny_http::Method;
 use tree_core::api::{self, Body, Buffer, Page, Request, Response};
+use tree_core::auth::{AuthError, Authorization};
 use tree_core::testing::FakeStore;
 use tree_core::{Engine, PixelPos, PixelSink, SpiralParams, spiral_positions};
 
@@ -141,6 +142,19 @@ fn extra_answer(method: &Method, path: &str) -> Option<Answer> {
         .map(|&(_, kind, text)| Answer::new(200, kind, text))
 }
 
+/// Write a log line for a request that the token check denies.
+fn log_denied(engine: &Engine<NoSink, FakeStore>, request: &Request<'_>) {
+    let decision = api::authorize(engine, request.method, request.path, request.authorization);
+    if decision.is_denied() {
+        let mut line = String::new();
+        // Writing to a `String` cannot fail.
+        decision
+            .write_log(&mut line, request.method, request.path)
+            .ok();
+        eprintln!("{line}");
+    }
+}
+
 /// The engine and the routes.
 pub struct App {
     engine: Engine<NoSink, FakeStore>,
@@ -163,10 +177,31 @@ impl App {
         }
     }
 
+    /// Make an app that needs the API token. An empty text means no token.
+    pub fn with_token(token: &str) -> Result<Self, AuthError> {
+        let mut app = Self::new();
+        app.engine.set_default_token(token)?;
+        Ok(app)
+    }
+
     /// Answer one request. `now_ms` is the time since the start of the server.
     /// The engine renders one frame first, so each answer has a fresh frame.
     /// The routes are in `tree_core::api`. This server adds `/phone-test`, the preview, the mapping page and `/pkg`.
+    #[cfg(test)]
     pub fn handle(&mut self, now_ms: u64, method: &Method, url: &str, body: &[u8]) -> Answer {
+        self.handle_with(now_ms, method, url, body, None)
+    }
+
+    /// Like `handle`, with the value of the `Authorization` header.
+    /// A denied request writes one log line. The line has no token.
+    pub fn handle_with(
+        &mut self,
+        now_ms: u64,
+        method: &Method,
+        url: &str,
+        body: &[u8],
+        authorization: Option<&str>,
+    ) -> Answer {
         self.engine.tick(now_ms);
         if let Some(answer) = extra_answer(method, url.split('?').next().unwrap_or_default()) {
             return answer;
@@ -175,7 +210,9 @@ impl App {
             method: api_method(method),
             path: url,
             body,
+            authorization: authorization.map(Authorization),
         };
+        log_denied(&self.engine, &request);
         api::handle(&mut self.engine, &request, &mut self.buffer).into()
     }
 }
@@ -212,6 +249,32 @@ mod tests {
         assert_eq!(cleared.status, 200);
         let bad = app.handle(T0, &Method::Post, "/api/map", b"junk");
         assert_eq!(bad.status, 400);
+    }
+
+    fn call_with(app: &mut App, path: &str, header: Option<&str>) -> Answer {
+        app.handle_with(T0, &Method::Post, path, b"speed 70", header)
+    }
+
+    #[test]
+    fn token_unset_lets_the_bot_pass() {
+        let mut app = App::with_token("").unwrap();
+        assert_eq!(call_with(&mut app, "/api/cmd", None).status, 200);
+    }
+
+    #[test]
+    fn token_set_checks_the_header() {
+        let mut app = App::with_token("s3cret-token-1").unwrap();
+        assert_eq!(call_with(&mut app, "/api/cmd", None).status, 401);
+        let wrong = Some("Bearer wrong-token-99");
+        assert_eq!(call_with(&mut app, "/api/cmd", wrong).status, 401);
+        let right = Some("Bearer s3cret-token-1");
+        assert_eq!(call_with(&mut app, "/api/cmd", right).status, 200);
+        assert_eq!(get(&mut app, "/api/state").status, 200);
+    }
+
+    #[test]
+    fn a_bad_token_is_an_error() {
+        assert_eq!(App::with_token("short").err(), Some(AuthError::Invalid));
     }
 
     #[test]

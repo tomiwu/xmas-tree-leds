@@ -13,6 +13,7 @@ use tree_core::api::{
     self, Body, Buffer, MAX_UPLOAD, Method, OTA_PATH, Page, Request as ApiRequest, Response,
     read_body,
 };
+use tree_core::auth::Authorization;
 
 use crate::nvs::NvsStore;
 use crate::ota::{self, SharedOta};
@@ -21,6 +22,10 @@ use crate::pixels::RmtPixels;
 const INDEX_GZ: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/index.html.gz"));
 const APP_CSS_GZ: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/app.css.gz"));
 const APP_JS_GZ: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/app.js.gz"));
+
+/// The API token from `.env` at build time (see `build.rs`). Empty means no token.
+/// The token that the page saves in flash has priority over it.
+pub const DEFAULT_API_TOKEN: &str = env!("CHOINKA_DEFAULT_API_TOKEN");
 
 /// The mDNS name. The page is at `http://choinka.local`.
 const HOSTNAME: &str = "choinka";
@@ -77,6 +82,26 @@ fn serve_ota(
     send(request, &Response::ota(result))
 }
 
+/// Check the token. A denied request gets one log line. The line has no token.
+fn is_denied(
+    engine: &SharedEngine,
+    method: Method,
+    path: &str,
+    authorization: Option<&str>,
+) -> bool {
+    let decision = {
+        let engine = engine.lock().unwrap_or_else(PoisonError::into_inner);
+        api::authorize(&engine, method, path, authorization.map(Authorization))
+    };
+    if decision.is_denied() {
+        let mut line = String::new();
+        // Writing to a `String` cannot fail.
+        decision.write_log(&mut line, method, path).ok();
+        log::warn!("{line}");
+    }
+    decision.is_denied()
+}
+
 /// Answer one request with `tree_core::api::handle`.
 fn serve(
     engine: &SharedEngine,
@@ -85,6 +110,10 @@ fn serve(
 ) -> Result<(), EspIOError> {
     let method = api_method(request.method());
     let path = request.uri().to_string();
+    let authorization = request.header("Authorization").map(str::to_string);
+    if is_denied(engine, method, &path, authorization.as_deref()) {
+        return send(request, &Response::unauthorized());
+    }
     if method == Method::Post && path.split('?').next() == Some(OTA_PATH) {
         return serve_ota(ota, request);
     }
@@ -99,6 +128,7 @@ fn serve(
             method,
             path: &path,
             body: &body[..length],
+            authorization: authorization.as_deref().map(Authorization),
         };
         api::handle(&mut engine, &api_request, &mut out)
     };

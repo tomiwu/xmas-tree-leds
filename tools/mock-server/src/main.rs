@@ -1,6 +1,8 @@
 //! Host server that serves the control page with the real engine.
 //!
 //! Usage: `cargo run -p mock-server -- [--bind 0.0.0.0:8080]`
+//!
+//! Set the environment variable `CHOINKA_API_TOKEN` to ask for the API token.
 
 mod app;
 
@@ -51,10 +53,26 @@ fn read_body(request: &mut Request) -> Option<Vec<u8>> {
     Some(body)
 }
 
+/// Return the value of the `Authorization` header.
+fn authorization(request: &Request) -> Option<String> {
+    request
+        .headers()
+        .iter()
+        .find(|header| header.field.equiv("Authorization"))
+        .map(|header| header.value.to_string())
+}
+
 fn answer_request(mut request: Request, app: &mut App, started: Instant) {
     let now_ms = started.elapsed().as_millis() as u64;
+    let token = authorization(&request);
     let answer = match read_body(&mut request) {
-        Some(body) => app.handle(now_ms, request.method(), request.url(), &body),
+        Some(body) => app.handle_with(
+            now_ms,
+            request.method(),
+            request.url(),
+            &body,
+            token.as_deref(),
+        ),
         None => Answer::bad_body(),
     };
     // The client can close the connection before the answer. This is not an error.
@@ -69,10 +87,18 @@ fn serve(server: &Server, app: &mut App) {
     }
 }
 
+/// Make the app. A token in `token` is the API token. `None` means no token.
+fn make_app(token: Option<String>) -> Result<App, String> {
+    App::with_token(token.as_deref().unwrap_or_default())
+        .map_err(|_| "CHOINKA_API_TOKEN must have 8 to 64 visible ASCII characters".to_string())
+}
+
 fn run(args: impl Iterator<Item = String>) -> Result<(), String> {
-    let server = start(&parse_bind(args)?)?;
+    let bind = parse_bind(args)?;
+    let mut app = make_app(std::env::var("CHOINKA_API_TOKEN").ok())?;
+    let server = start(&bind)?;
     println!("mock-server: open http://{}/", server.server_addr());
-    serve(&server, &mut App::new());
+    serve(&server, &mut app);
     Ok(())
 }
 
@@ -103,9 +129,20 @@ mod tests {
     }
 
     fn request_bytes(addr: SocketAddr, method: &str, path: &str, body: &[u8]) -> (u16, Vec<u8>) {
+        request_with(addr, method, path, body, "")
+    }
+
+    /// `extra` is a header line with `\r\n` at the end, or empty text.
+    fn request_with(
+        addr: SocketAddr,
+        method: &str,
+        path: &str,
+        body: &[u8],
+        extra: &str,
+    ) -> (u16, Vec<u8>) {
         let mut stream = TcpStream::connect(addr).unwrap();
         let head = format!(
-            "{method} {path} HTTP/1.1\r\nHost: test\r\nConnection: close\r\nContent-Length: {}\r\n\r\n",
+            "{method} {path} HTTP/1.1\r\nHost: test\r\nConnection: close\r\n{extra}Content-Length: {}\r\n\r\n",
             body.len()
         );
         stream.write_all(head.as_bytes()).unwrap();
@@ -197,6 +234,34 @@ mod tests {
 
         server.unblock();
         handle.join().unwrap();
+    }
+
+    #[test]
+    fn token_is_read_from_the_authorization_header() {
+        let mut app = make_app(Some("s3cret-token-1".to_string())).unwrap();
+        let server = Arc::new(start("127.0.0.1:0").unwrap());
+        let addr = server.server_addr().to_ip().unwrap();
+        let worker = Arc::clone(&server);
+        let handle = thread::spawn(move || serve(&worker, &mut app));
+
+        let post = |header: &str| request_with(addr, "POST", "/api/cmd", b"speed 70", header);
+        assert_eq!(post("").0, 401);
+        assert_eq!(post("Authorization: Bearer wrong-token-99\r\n").0, 401);
+        let (status, body) = post("authorization: Bearer s3cret-token-1\r\n");
+        assert_eq!(status, 200);
+        assert!(text(&body).contains(r#""speed":70"#));
+        assert_eq!(request(addr, "GET", "/api/state", "").0, 200);
+
+        server.unblock();
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn make_app_checks_the_token() {
+        assert!(make_app(None).is_ok());
+        assert!(make_app(Some("s3cret-token-1".to_string())).is_ok());
+        let error = make_app(Some("short".to_string())).err().unwrap();
+        assert!(error.starts_with("CHOINKA_API_TOKEN must have"));
     }
 
     #[test]

@@ -1,6 +1,7 @@
 fn main() {
     check_chip_feature();
     emit_hotspot_password();
+    emit_api_token();
     compress_page();
     embuild::espidf::sysenv::output();
 }
@@ -38,7 +39,12 @@ fn emit_hotspot_password() {
     let password = std::env::var(PASSWORD_KEY)
         .ok()
         .filter(|value| !value.is_empty())
-        .or_else(|| dotenv_value(&std::fs::read_to_string("../.env").unwrap_or_default()));
+        .or_else(|| {
+            dotenv_value(
+                PASSWORD_KEY,
+                &std::fs::read_to_string("../.env").unwrap_or_default(),
+            )
+        });
     let password = password.unwrap_or_else(|| {
         println!("cargo:warning={PASSWORD_KEY} is not set: the hotspot uses the public placeholder password");
         PLACEHOLDER_PASSWORD.to_string()
@@ -50,12 +56,37 @@ fn emit_hotspot_password() {
     println!("cargo:rustc-env=CHOINKA_DEFAULT_HOTSPOT_PASSWORD={password}");
 }
 
-/// Return the value of `PASSWORD_KEY` in the text of a `.env` file.
-fn dotenv_value(content: &str) -> Option<String> {
+const TOKEN_KEY: &str = "CHOINKA_API_TOKEN";
+
+/// Pass the optional API token to the firmware as `CHOINKA_DEFAULT_API_TOKEN`.
+/// An empty text means that the firmware has no token until the page sets one.
+/// The build never prints the token.
+fn emit_api_token() {
+    println!("cargo:rerun-if-env-changed={TOKEN_KEY}");
+    let token = std::env::var(TOKEN_KEY)
+        .ok()
+        .filter(|value| !value.is_empty())
+        .or_else(|| {
+            dotenv_value(
+                TOKEN_KEY,
+                &std::fs::read_to_string("../.env").unwrap_or_default(),
+            )
+        })
+        .unwrap_or_default();
+    assert!(
+        token.is_empty()
+            || ((8..=64).contains(&token.len()) && token.bytes().all(|b| b.is_ascii_graphic())),
+        "{TOKEN_KEY} must have 8 to 64 visible ASCII characters"
+    );
+    println!("cargo:rustc-env=CHOINKA_DEFAULT_API_TOKEN={token}");
+}
+
+/// Return the value of `key` in the text of a `.env` file.
+fn dotenv_value(key: &str, content: &str) -> Option<String> {
     content
         .lines()
         .filter_map(|line| {
-            let rest = line.trim().strip_prefix(PASSWORD_KEY)?;
+            let rest = line.trim().strip_prefix(key)?;
             rest.trim_start().strip_prefix('=')
         })
         .map(|value| value.trim().trim_matches('"').to_string())

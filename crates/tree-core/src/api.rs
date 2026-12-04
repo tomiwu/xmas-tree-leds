@@ -15,10 +15,12 @@
 //! | GET | `/api/map` | The pixel positions as a binary record (see `storage`). |
 //! | POST | `/api/map` | Save the binary record in the body. The CRC is checked first. |
 //! | DELETE | `/api/map` | Delete the saved map. The tree uses the computed spiral. |
+//! | POST | `/api/token` | Save the API token in the body. An empty body deletes it. |
 //! | POST | `/api/ota` | The firmware does not take this route in `handle`: it streams the body (see `ota`). The answer here is 501. |
 
 use core::fmt::{self, Write};
 
+use crate::auth::{AuthError, Authorization, Decision};
 use crate::command::ParseError;
 use crate::effect::EFFECTS;
 use crate::engine::{Engine, Reply, Status, hex};
@@ -62,6 +64,8 @@ pub struct Request<'a> {
     pub method: Method,
     pub path: &'a str,
     pub body: &'a [u8],
+    /// The `Authorization` header, if the request has one.
+    pub authorization: Option<Authorization<'a>>,
 }
 
 /// A file of the control page. The host program has the bytes.
@@ -189,6 +193,26 @@ impl<'a> Response<'a> {
         }
     }
 
+    /// The answer for a request without the right token.
+    pub fn unauthorized() -> Self {
+        Self::bytes(401, JSON, br#"{"error":"Unauthorized"}"#)
+    }
+
+    fn token_saved(protected: bool) -> Self {
+        if protected {
+            Self::bytes(200, JSON, br#"{"ok":true,"protected":true}"#)
+        } else {
+            Self::bytes(200, JSON, br#"{"ok":true,"protected":false}"#)
+        }
+    }
+
+    fn token_error(error: AuthError) -> Self {
+        match error {
+            AuthError::Invalid => Self::bytes(400, JSON, br#"{"error":"BadToken"}"#),
+            AuthError::Store(_) => Self::store_failed(),
+        }
+    }
+
     fn not_supported() -> Self {
         Self::bytes(501, JSON, br#"{"error":"NotSupported"}"#)
     }
@@ -311,6 +335,19 @@ fn command<'a, S: PixelSink, K: KvStore>(
     }
 }
 
+fn token_post<S: PixelSink, K: KvStore>(
+    engine: &mut Engine<S, K>,
+    body: &[u8],
+) -> Response<'static> {
+    let Some(text) = command_line(body) else {
+        return Response::bad_body();
+    };
+    match engine.set_token(text.trim()) {
+        Ok(()) => Response::token_saved(engine.auth().is_set()),
+        Err(error) => Response::token_error(error),
+    }
+}
+
 fn page_for(method: Method, path: &str) -> Option<Page> {
     match (method, path) {
         (Method::Get, "/") => Some(Page::Index),
@@ -342,6 +379,20 @@ fn other(method: Method, path: &str) -> Response<'static> {
     Response::not_found()
 }
 
+/// The routes that only read the state.
+fn read_api<'a, S: PixelSink, K: KvStore>(
+    engine: &Engine<S, K>,
+    method: Method,
+    path: &str,
+    out: &'a mut Buffer,
+) -> Response<'a> {
+    match (method, path) {
+        (Method::Get, "/api/state") => state(engine, out),
+        (Method::Get, "/api/frame") => frame(engine, out),
+        _ => other(method, path),
+    }
+}
+
 fn api<'a, S: PixelSink, K: KvStore>(
     engine: &mut Engine<S, K>,
     request: &Request<'_>,
@@ -349,12 +400,22 @@ fn api<'a, S: PixelSink, K: KvStore>(
     out: &'a mut Buffer,
 ) -> Response<'a> {
     match (request.method, path) {
-        (Method::Get, "/api/state") => state(engine, out),
         (Method::Post, "/api/cmd") => command(engine, request.body, out),
-        (Method::Get, "/api/frame") => frame(engine, out),
+        (Method::Post, "/api/token") => token_post(engine, request.body),
         (_, "/api/map") => map_api(engine, request, out),
-        _ => other(request.method, path),
+        _ => read_api(engine, request.method, path, out),
     }
+}
+
+/// Check the token of a request. The firmware calls this before it streams a
+/// firmware update, because `handle` does not see that body.
+pub fn authorize<S: PixelSink, K: KvStore>(
+    engine: &Engine<S, K>,
+    method: Method,
+    path: &str,
+    authorization: Option<Authorization<'_>>,
+) -> Decision {
+    engine.auth().check(method, path, authorization)
 }
 
 /// Answer one request. The handler does not render: the caller ticks the
@@ -366,6 +427,10 @@ pub fn handle<'a, S: PixelSink, K: KvStore>(
 ) -> Response<'a> {
     out.clear();
     let path = request.path.split('?').next().unwrap_or_default();
+    let decision = authorize(engine, request.method, path, request.authorization);
+    if decision.is_denied() {
+        return Response::unauthorized();
+    }
     match page_for(request.method, path) {
         Some(page) => Response::page(page),
         None => api(engine, request, path, out),
@@ -424,7 +489,12 @@ mod tests {
         body: &[u8],
     ) -> (u16, &'static str, Result<Page, Vec<u8>>) {
         let mut out = Buffer::default();
-        let request = Request { method, path, body };
+        let request = Request {
+            method,
+            path,
+            body,
+            authorization: None,
+        };
         let response = handle(engine, &request, &mut out);
         let body = match response.body {
             Body::Page(page) => Ok(page),
@@ -733,6 +803,7 @@ mod tests {
             method: Method::Get,
             path,
             body: b"",
+            authorization: None,
         };
         handle(&mut engine, &request("/api/frame"), &mut out);
         let response = handle(&mut engine, &request("/api/state"), &mut out);
@@ -740,6 +811,201 @@ mod tests {
             panic!("the state is not a page");
         };
         assert!(bytes.starts_with(b"{\"on\""));
+    }
+
+    const TOKEN: &str = "s3cret-token-1";
+
+    fn call_with(
+        engine: &mut Engine<FakeSink, FakeStore>,
+        method: Method,
+        path: &str,
+        header: Option<&str>,
+    ) -> (u16, String) {
+        let mut out = Buffer::default();
+        let request = Request {
+            method,
+            path,
+            body: b"speed 70",
+            authorization: header.map(Authorization),
+        };
+        let response = handle(engine, &request, &mut out);
+        let Body::Bytes(bytes) = response.body else {
+            return (response.status, String::new());
+        };
+        (response.status, String::from_utf8(bytes.to_vec()).unwrap())
+    }
+
+    fn engine_with_token() -> Engine<FakeSink, FakeStore> {
+        let mut engine = engine();
+        engine.set_default_token(TOKEN).unwrap();
+        engine
+    }
+
+    #[test]
+    fn token_unset_lets_a_command_pass() {
+        let mut engine = engine();
+        let (status, body) = call_with(&mut engine, Method::Post, "/api/cmd", None);
+        assert_eq!(status, 200);
+        assert!(body.contains(r#""speed":70"#));
+    }
+
+    #[test]
+    fn no_token_gives_401_and_does_not_run_the_command() {
+        let mut engine = engine_with_token();
+        let answer = call_with(&mut engine, Method::Post, "/api/cmd", None);
+        assert_eq!(answer, (401, String::from(r#"{"error":"Unauthorized"}"#)));
+        assert_eq!(engine.status().speed, 25);
+    }
+
+    #[test]
+    fn wrong_token_gives_401() {
+        let mut engine = engine_with_token();
+        let header = Some("Bearer wrong-token-99");
+        assert_eq!(
+            call_with(&mut engine, Method::Post, "/api/cmd", header).0,
+            401
+        );
+        assert_eq!(
+            call_with(&mut engine, Method::Delete, "/api/map", header).0,
+            401
+        );
+        assert_eq!(engine.status().speed, 25);
+    }
+
+    #[test]
+    fn right_token_runs_the_command() {
+        let mut engine = engine_with_token();
+        let header = Some("Bearer s3cret-token-1");
+        let (status, body) = call_with(&mut engine, Method::Post, "/api/cmd", header);
+        assert_eq!(status, 200);
+        assert!(body.contains(r#""speed":70"#));
+    }
+
+    #[test]
+    fn get_state_and_pages_stay_open_with_a_token() {
+        let mut engine = engine_with_token();
+        assert_eq!(
+            call_with(&mut engine, Method::Get, "/api/state", None).0,
+            200
+        );
+        assert_eq!(
+            call_with(&mut engine, Method::Get, "/api/frame", None).0,
+            200
+        );
+        assert_eq!(call_with(&mut engine, Method::Get, "/", None).0, 200);
+    }
+
+    #[test]
+    fn authorize_protects_the_ota_route() {
+        let engine = engine_with_token();
+        let header = Some(Authorization("Bearer s3cret-token-1"));
+        let denied = authorize(&engine, Method::Post, OTA_PATH, None);
+        assert!(denied.is_denied());
+        assert!(!authorize(&engine, Method::Post, OTA_PATH, header).is_denied());
+    }
+
+    #[test]
+    fn the_page_sets_the_token_and_then_the_token_is_needed() {
+        let mut engine = engine();
+        let saved = call(&mut engine, Method::Post, "/api/token", TOKEN.as_bytes());
+        assert_eq!(saved.0, 200);
+        assert_eq!(text(saved.2), r#"{"ok":true,"protected":true}"#);
+        assert_eq!(
+            call_with(&mut engine, Method::Post, "/api/cmd", None).0,
+            401
+        );
+        let header = Some("Bearer s3cret-token-1");
+        let (status, _) = call_with(&mut engine, Method::Post, "/api/token", header);
+        assert_eq!(status, 400);
+        let (status, _) = call_with(&mut engine, Method::Post, "/api/token", None);
+        assert_eq!(status, 401);
+    }
+
+    #[test]
+    fn an_empty_body_clears_the_token() {
+        let mut engine = engine();
+        post_token(&mut engine, TOKEN);
+        let mut out = Buffer::default();
+        let request = Request {
+            method: Method::Post,
+            path: "/api/token",
+            body: b"\n",
+            authorization: Some(Authorization("Bearer s3cret-token-1")),
+        };
+        let response = handle(&mut engine, &request, &mut out);
+        assert_eq!(
+            response.body,
+            Body::Bytes(br#"{"ok":true,"protected":false}"#)
+        );
+        assert_eq!(
+            call_with(&mut engine, Method::Post, "/api/cmd", None).0,
+            200
+        );
+    }
+
+    fn post_token(engine: &mut Engine<FakeSink, FakeStore>, token: &str) -> u16 {
+        call(engine, Method::Post, "/api/token", token.as_bytes()).0
+    }
+
+    #[test]
+    fn a_bad_token_body_gives_400() {
+        let mut engine = engine();
+        let (status, _, body) = call(&mut engine, Method::Post, "/api/token", b"short");
+        assert_eq!(
+            (status, text(body).as_str()),
+            (400, r#"{"error":"BadToken"}"#)
+        );
+        assert_eq!(post_token(&mut engine, "has a space in it"), 400);
+        let (status, _, body) = call(&mut engine, Method::Post, "/api/token", &[0xff, 0xfe]);
+        assert_eq!(
+            (status, text(body).as_str()),
+            (400, r#"{"error":"BadBody"}"#)
+        );
+        assert!(!engine.auth().is_set());
+    }
+
+    #[test]
+    fn a_store_error_on_the_token_gives_500() {
+        let mut engine = engine();
+        engine.store_mut().fail = true;
+        let (status, _, body) = call(&mut engine, Method::Post, "/api/token", TOKEN.as_bytes());
+        assert_eq!(
+            (status, text(body).as_str()),
+            (500, r#"{"error":"StoreFailed"}"#)
+        );
+        assert!(!engine.auth().is_set());
+    }
+
+    #[test]
+    fn the_saved_token_is_used_after_a_restart() {
+        let mut engine = engine();
+        post_token(&mut engine, TOKEN);
+        let store = FakeStore {
+            entries: engine.store_mut().entries.clone(),
+            fail: false,
+        };
+        let mut booted = Engine::from_store(FakeSink::default(), store);
+        assert_eq!(
+            call_with(&mut booted, Method::Post, "/api/cmd", None).0,
+            401
+        );
+    }
+
+    #[test]
+    fn the_request_debug_text_hides_the_header() {
+        let request = Request {
+            method: Method::Post,
+            path: "/api/cmd",
+            body: b"",
+            authorization: Some(Authorization("Bearer s3cret-token-1")),
+        };
+        assert!(!std::format!("{request:?}").contains("s3cret"));
+    }
+
+    #[test]
+    fn unauthorized_answer_is_json() {
+        let response = Response::unauthorized();
+        assert_eq!((response.status, response.content_type), (401, JSON));
     }
 
     #[test]

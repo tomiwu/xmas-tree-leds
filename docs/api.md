@@ -1,0 +1,75 @@
+# HTTP API for the bot
+
+The routes are in `tree_core::api`. The firmware and `tools/mock-server` use the same code. The list of routes is in `docs/overview.md`.
+
+## API token
+
+The token is optional. With no token, the API is open to all devices on the network.
+
+When a token is set, each request that is not a GET and has a path under `/api/` needs this header:
+
+```
+Authorization: Bearer <token>
+```
+
+- A request with no token or a wrong token gets status 401 and the body `{"error":"Unauthorized"}`.
+- `GET /api/state`, `GET /api/frame`, `GET /api/map` and the page files stay open.
+- This applies to `POST /api/cmd`, `POST` and `DELETE` on `/api/map`, `POST /api/ota` and `POST /api/token`.
+- The firmware compares the token in constant time.
+- The firmware never writes the token or the header in a log line. A denied request gives a line like `api: Post /api/cmd denied, wrong token`.
+
+A token has 8 to 64 visible ASCII characters. It has no space.
+
+### Set the token
+
+There are two ways. The token from the page has priority.
+
+1. Build time: put `CHOINKA_API_TOKEN=<token>` in `.env`. The build puts it in the firmware image. Do not give the image to other people.
+2. The page: open Settings and use the field "API token". The page sends `POST /api/token`. The firmware saves the token in flash. An empty field deletes the saved token. The browser keeps a copy of the token in `localStorage` to send it with each request.
+
+Anyone on the network can set the first token, because the first request has no token to check. Set it right after the first start.
+
+```
+curl -X POST --data 's3cret-token-1' http://choinka.local/api/token
+```
+
+To change or delete the token, send the old token in the header:
+
+```
+curl -X POST -H 'Authorization: Bearer s3cret-token-1' --data 'new-token-value' http://choinka.local/api/token
+curl -X POST -H 'Authorization: Bearer new-token-value' --data '' http://choinka.local/api/token
+```
+
+The token is plain text on the network (HTTP, not HTTPS). Use it on a trusted Wi-Fi or through a VPN.
+
+## Examples for the bot
+
+Keep the token in an environment variable. Do not put it in a file in the repository.
+
+```
+export CHOINKA_API_TOKEN=<token>
+curl -X POST --data 'effect rainbow_height' http://choinka.local/api/cmd
+curl -X POST -H "Authorization: Bearer $CHOINKA_API_TOKEN" --data 'effect rainbow_height' http://choinka.local/api/cmd
+curl -X POST -H "Authorization: Bearer $CHOINKA_API_TOKEN" --data 'brightness 60' http://choinka.local/api/cmd
+curl http://choinka.local/api/state
+```
+
+The first command works only when no token is set. The other commands work in both cases. A good command gives status 200 and the new state as JSON. A bad command gives status 400.
+
+To try the same commands on your computer, start the mock server with a token:
+
+```
+CHOINKA_API_TOKEN=s3cret-token-1 cargo run -p mock-server
+curl -X POST -H 'Authorization: Bearer s3cret-token-1' --data 'speed 70' http://127.0.0.1:8080/api/cmd
+```
+
+## Access from outside the home network (Tailscale)
+
+The ESP32 cannot run a Tailscale client (PRD open item O6). Use a subnet router instead:
+
+1. Run Tailscale on one machine in the home network that is always on.
+2. Let this machine advertise the home subnet (for example `tailscale up --advertise-routes=192.168.1.0/24`).
+3. Approve the route in the Tailscale admin page.
+4. The bot calls `http://choinka.local` or the fixed IP of the tree through the subnet router. The name `choinka.local` (mDNS) may not work through Tailscale. Use the fixed IP then.
+
+Set an API token before you open the tree to the bot. The subnet router does not add a login to the tree. This is not in version 0.1.
