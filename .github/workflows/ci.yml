@@ -95,8 +95,8 @@ jobs:
           wasm-bindgen --version
       - name: Build tree-core for WASM
         run: cargo build --package tree-core --target wasm32-unknown-unknown
-      - name: Build, run wasm-bindgen and check the gzip size (300 KB)
-        run: scripts/wasm-size.sh 307200
+      - name: Build, run wasm-bindgen and check the gzip size (150 KB)
+        run: scripts/wasm-size.sh 153600
 
   crap:
     name: crap

@@ -242,6 +242,7 @@ version = "0.1.0"
 dependencies = [
  "tiny_http",
  "tree-core",
+ "tree-web",
 ]
 
 [[package]]
@@ -506,6 +507,7 @@ dependencies = [
 name = "tree-web"
 version = "0.1.0"
 dependencies = [
+ "tree-core",
  "wasm-bindgen",
 ]
 
