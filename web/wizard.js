@@ -1,14 +1,16 @@
 import init, { Wizard, Preview } from "/pkg/tree_web.js";
-import { readVideo, countFound } from "/mapping.js";
+import { readVideo, startLive, countFound } from "/mapping.js";
 
 const SLOT_MS = 120;
 const STEPS = ["setup", "scan", "compute", "result", "done"];
+const TURNS = ["", "a quarter turn", "a half turn", "three quarters of a turn"];
 const $ = (id) => document.getElementById(id);
 let wizard = null;
 let pixels = 500;
 let points = null;
 let preview = null;
 let drawing = false;
+let live = null;
 
 function say(text, isError = false) {
   $("status").textContent = text;
@@ -40,7 +42,7 @@ function showScan() {
   $("top").style.setProperty("--angle", "-" + wizard.angle() + "deg");
   $("where").textContent = view === 0
     ? "Stand in front of the tree. The tree must fill most of the picture."
-    : "Walk a quarter turn to your right around the tree. Keep the same distance.";
+    : "Walk around the tree to your right. Stop at " + TURNS[view] + " from view 1. Keep the same distance.";
   $("skip").hidden = wizard.taken() < 2;
   $("use").hidden = true;
   $("again").hidden = true;
@@ -48,6 +50,7 @@ function showScan() {
   $("progress").value = 0;
   $("found").textContent = "0";
   points = null;
+  stopLive();
 }
 
 /** Show only the section of the current step. */
@@ -64,6 +67,7 @@ function showResult() {
   const [seen, filled, error, total] = wizard.report();
   $("quality").textContent = "Pixels seen: " + seen + " of " + total + ". Pixels filled in: " + filled +
     ". Mean error of the wire steps: " + Math.round(error) + " mm.";
+  preview?.free();
   preview = new Preview(wizard.map_bytes(), total);
   preview.run("on");
   preview.run("effect rainbow_height");
@@ -103,7 +107,7 @@ async function post(path, body, what) {
 }
 
 async function startScan() {
-  const delay = Math.max(0, Number($("delay").value)) * 1000;
+  const delay = Math.max(0, Number($("delay").value) || 0) * 1000;
   say(delay > 0 ? "The scan starts in " + delay / 1000 + " s. Open the camera and record." : "The scan runs.");
   await new Promise((resolve) => setTimeout(resolve, delay));
   await post("/api/cmd", "scan start " + SLOT_MS, "The scan command");
@@ -114,12 +118,36 @@ async function readFile(event) {
   const file = event.target.files[0];
   if (!file) return;
   say("Reading the video...");
-  points = await readVideo(file, { pixels, slotMs: SLOT_MS }, (part) => { $("progress").value = part; }, $("frame"));
+  showPoints(await readVideo(file, { pixels, slotMs: SLOT_MS }, (part) => { $("progress").value = part; }, $("frame")));
+}
+
+function showPoints(read) {
+  points = read;
   const found = countFound(points);
   $("found").textContent = found + " of " + pixels;
   $("use").hidden = false;
   $("again").hidden = false;
   say(found + " of " + pixels + " pixels found. Use this view or retake it.");
+}
+
+/** Stop the live camera without a result. */
+function stopLive() {
+  if (!live) return;
+  live.stop().catch(() => {});
+  live = null;
+  $("live").textContent = "Use the live camera";
+}
+
+async function toggleLive() {
+  if (live) {
+    const running = live;
+    live = null;
+    $("live").textContent = "Use the live camera";
+    showPoints(await running.stop());
+    return;
+  }
+  live = await startLive({ pixels, slotMs: SLOT_MS }, (_part, frames) => say("Reading the camera: " + frames + " frames."), $("frame"));
+  $("live").textContent = "Stop and read";
 }
 
 function useView() {
@@ -144,6 +172,8 @@ function bind() {
   onClick("plan", () => { wizard.set_plan(Number($("height").value), Number($("distance").value)); say("Set up the first view."); render(); });
   onClick("start", startScan);
   onClick("use", useView);
+  onClick("live", toggleLive);
+  $("live").hidden = !(window.isSecureContext && navigator.mediaDevices);
   onClick("again", () => { say("Scan the view again."); render(); });
   onClick("skip", () => { wizard.skip(); render(); });
   onClick("calc", () => { wizard.compute(); say("The map is ready."); render(); });
