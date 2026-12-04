@@ -10,6 +10,7 @@ pub mod color;
 pub mod command;
 pub mod config;
 pub mod effect;
+mod effects_more;
 pub mod engine;
 pub mod frame;
 pub mod gamma;
@@ -17,6 +18,7 @@ pub mod map;
 pub mod net;
 pub mod order;
 pub mod ota;
+pub mod playlist;
 pub mod ports;
 pub mod power;
 pub mod scan;
@@ -30,7 +32,7 @@ pub mod wire;
 pub use color::{Hsv, Rgb, hsv_to_rgb, rgb_to_hsv};
 pub use command::{Command, ParseError, Slot, parse};
 pub use config::{Config, DataSpeed, NAME_MAX, WifiMode};
-pub use effect::{EFFECTS, Effect, EffectFn, Params, find_effect, render};
+pub use effect::{EFFECTS, Effect, EffectFn, Params, find_effect, next_effect, render};
 pub use engine::{CONFIG_KEY, Engine, Reply, Status};
 pub use frame::{Frame, FrameError, MAX_PIXELS, PixelPos};
 pub use gamma::GammaTable;
@@ -47,6 +49,7 @@ pub use ota::{
     BootAction, CHIP_ID_ESP32, CHIP_ID_ESP32S3, CHUNK_LEN, OtaError, OtaWriter, SLOT_MAX, Update,
     UpdateState, VALID_WINDOW_MS, Validation, is_healthy, receive,
 };
+pub use playlist::{MAX_AUTO_SECONDS, Playlist};
 pub use ports::{Clock, KvStore, PixelSink, StoreError, WireSink};
 pub use power::{SOFT_START_MS, effective_percent, estimate_ma, limit_power, soft_start_percent};
 pub use scan::{Scan, ScanPhase};

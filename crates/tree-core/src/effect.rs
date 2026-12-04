@@ -7,6 +7,7 @@
 use core::f32::consts::TAU;
 
 use crate::color::{Hsv, Rgb, hsv_to_rgb};
+pub use crate::effects_more::{aurora, candy, fire, snow, sweep, twinkle};
 use crate::frame::{Frame, PixelPos};
 use crate::vec3::Vec3;
 
@@ -56,7 +57,7 @@ pub struct Effect {
 }
 
 /// All effects. The command language uses the names.
-pub static EFFECTS: [Effect; 6] = [
+pub static EFFECTS: [Effect; 12] = [
     Effect {
         name: "solid",
         func: solid,
@@ -81,11 +82,46 @@ pub static EFFECTS: [Effect; 6] = [
         name: "breathe",
         func: breathe,
     },
+    Effect {
+        name: "fire",
+        func: fire,
+    },
+    Effect {
+        name: "snow",
+        func: snow,
+    },
+    Effect {
+        name: "twinkle",
+        func: twinkle,
+    },
+    Effect {
+        name: "aurora",
+        func: aurora,
+    },
+    Effect {
+        name: "sweep",
+        func: sweep,
+    },
+    Effect {
+        name: "candy",
+        func: candy,
+    },
 ];
 
 /// Return the effect with this name, if it exists.
 pub fn find_effect(name: &str) -> Option<&'static Effect> {
     EFFECTS.iter().find(|effect| effect.name == name)
+}
+
+/// Return the effect after `current` in the playlist. The playlist goes through
+/// all effects except `solid` and then starts again. The effect after `solid`
+/// is the second effect.
+pub fn next_effect(current: &Effect) -> &'static Effect {
+    let index = EFFECTS
+        .iter()
+        .position(|effect| effect.name == current.name)
+        .unwrap_or(0);
+    &EFFECTS[1 + index % (EFFECTS.len() - 1)]
 }
 
 /// Render one frame. Pixel `i` gets the colour of `effect` at `positions[i]`.
@@ -105,25 +141,25 @@ pub fn render(
 
 /// Return the part of `x` after the decimal point. The result is 0 to 1. A very
 /// small negative `x` can give exactly 1 because of rounding.
-fn fract(x: f32) -> f32 {
+pub(crate) fn fract(x: f32) -> f32 {
     x - libm::floorf(x)
 }
 
 /// Return `x` divided by the scale. A scale below 1 mm counts as 1 mm.
-fn per_scale(x: f32, params: &Params) -> f32 {
+pub(crate) fn per_scale(x: f32, params: &Params) -> f32 {
     x / params.scale.max(1.0)
 }
 
 /// Blend from `a` to `b`. `k` = 0 gives `a` and `k` = 1 gives `b`. A `k` outside
 /// 0 to 1 is clamped. A `k` that is not a number gives black.
-fn blend(a: Rgb, b: Rgb, k: f32) -> Rgb {
+pub(crate) fn blend(a: Rgb, b: Rgb, k: f32) -> Rgb {
     let k = k.clamp(0.0, 1.0);
     let channel = |from: u8, to: u8| (from as f32 + (to as f32 - from as f32) * k + 0.5) as u8;
     Rgb::new(channel(a.r, b.r), channel(a.g, b.g), channel(a.b, b.b))
 }
 
 /// Mix one value into a hash.
-fn mix32(hash: u32, value: u32) -> u32 {
+pub(crate) fn mix32(hash: u32, value: u32) -> u32 {
     let x = (hash ^ value).wrapping_mul(0x9E37_79B1);
     (x ^ (x >> 15)).wrapping_mul(0x85EB_CA6B)
 }
@@ -176,15 +212,15 @@ pub fn breathe(_pos: Vec3, t: f32, params: &Params) -> Rgb {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::spiral::{SpiralParams, spiral_positions};
     use proptest::prelude::*;
 
-    const A: Rgb = Rgb::new(200, 100, 0);
-    const B: Rgb = Rgb::new(0, 0, 100);
+    pub(crate) const A: Rgb = Rgb::new(200, 100, 0);
+    pub(crate) const B: Rgb = Rgb::new(0, 0, 100);
 
-    fn params() -> Params {
+    pub(crate) fn params() -> Params {
         Params {
             speed: 1.0,
             color_a: A,
@@ -198,7 +234,7 @@ mod tests {
         effect(Vec3::new(x, y, z), t, &params())
     }
 
-    fn tree_positions() -> heapless::Vec<PixelPos, { crate::frame::MAX_PIXELS }> {
+    pub(crate) fn tree_positions() -> heapless::Vec<PixelPos, { crate::frame::MAX_PIXELS }> {
         spiral_positions(&SpiralParams {
             count: 500,
             height: 3500.0,
@@ -209,7 +245,7 @@ mod tests {
         .unwrap()
     }
 
-    fn frame_hash(frame: &Frame) -> u64 {
+    pub(crate) fn frame_hash(frame: &Frame) -> u64 {
         let mut hash = 0xcbf2_9ce4_8422_2325_u64;
         for pixel in frame.pixels() {
             for byte in [pixel.r, pixel.g, pixel.b] {
@@ -219,16 +255,23 @@ mod tests {
         hash
     }
 
-    fn golden(effect: EffectFn) -> u64 {
+    pub(crate) fn golden(effect: EffectFn) -> u64 {
         let positions = tree_positions();
         let mut frame = Frame::new(500).unwrap();
         render(&mut frame, &positions, effect, 1.3, &params());
         frame_hash(&frame)
     }
 
+    /// Return the number of tree pixels that have colour A in the golden frame.
+    pub(crate) fn lit_count(effect: EffectFn) -> usize {
+        let mut frame = Frame::new(500).unwrap();
+        render(&mut frame, &tree_positions(), effect, 1.3, &params());
+        frame.pixels().iter().filter(|c| **c == A).count()
+    }
+
     #[test]
-    fn table_has_six_unique_names() {
-        let names: [&str; 6] = core::array::from_fn(|i| EFFECTS[i].name);
+    fn table_has_twelve_unique_names() {
+        let names: [&str; 12] = core::array::from_fn(|i| EFFECTS[i].name);
         assert_eq!(
             names,
             [
@@ -237,9 +280,29 @@ mod tests {
                 "spiral_chase",
                 "rotating_plane",
                 "sparkle",
-                "breathe"
+                "breathe",
+                "fire",
+                "snow",
+                "twinkle",
+                "aurora",
+                "sweep",
+                "candy"
             ]
         );
+    }
+
+    #[test]
+    fn the_playlist_skips_solid_and_wraps() {
+        let mut effect = &EFFECTS[0];
+        let mut names = std::vec::Vec::new();
+        for _ in 0..EFFECTS.len() {
+            effect = next_effect(effect);
+            names.push(effect.name);
+        }
+        assert_eq!(names[0], "rainbow_height");
+        assert_eq!(names[EFFECTS.len() - 2], "candy");
+        assert_eq!(names[EFFECTS.len() - 1], "rainbow_height");
+        assert!(!names.contains(&"solid"));
     }
 
     #[test]
@@ -400,7 +463,7 @@ mod tests {
     }
 
     /// Return true when each channel of `c` is between the channels of `a` and `b`.
-    fn between(c: Rgb, a: Rgb, b: Rgb) -> bool {
+    pub(crate) fn between(c: Rgb, a: Rgb, b: Rgb) -> bool {
         let inside = |v: u8, x: u8, y: u8| x.min(y) <= v && v <= x.max(y);
         inside(c.r, a.r, b.r) && inside(c.g, a.g, b.g) && inside(c.b, a.b, b.b)
     }
