@@ -6,6 +6,7 @@ use std::string::String;
 use std::vec::Vec;
 
 use crate::frame::Frame;
+use crate::net::{Credentials, WifiControl};
 use crate::ports::{Clock, KvStore, PixelSink, StoreError};
 
 /// A pixel sink that records all frames.
@@ -59,6 +60,39 @@ impl FakeClock {
 impl Clock for FakeClock {
     fn now_ms(&self) -> u64 {
         self.now.get()
+    }
+}
+
+/// One call to a `FakeWifi`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WifiCall {
+    Station(Credentials),
+    Hotspot,
+}
+
+/// A Wi-Fi radio that records the calls. The test sets `connected` and `clients`.
+#[derive(Debug, Default)]
+pub struct FakeWifi {
+    pub calls: Vec<WifiCall>,
+    pub connected: bool,
+    pub clients: usize,
+}
+
+impl WifiControl for FakeWifi {
+    fn start_station(&mut self, credentials: &Credentials) {
+        self.calls.push(WifiCall::Station(credentials.clone()));
+    }
+
+    fn start_hotspot(&mut self) {
+        self.calls.push(WifiCall::Hotspot);
+    }
+
+    fn is_station_connected(&self) -> bool {
+        self.connected
+    }
+
+    fn hotspot_client_count(&self) -> usize {
+        self.clients
     }
 }
 
