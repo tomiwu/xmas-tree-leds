@@ -15,6 +15,10 @@ runs:
 
     - name: Install the Xtensa toolchain
       uses: esp-rs/xtensa-toolchain@v1.6
+      # `espup` queries the GitHub API. Without a token, a shared runner can hit the
+      # rate limit and the step fails. The token of the job has read access only.
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
       with:
         version: "1.100.0.0"
         buildtargets: ${{ inputs.chip }}
