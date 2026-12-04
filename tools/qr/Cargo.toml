@@ -5,3 +5,10 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
+
+[dependencies]
+dotenvy = "=0.15.7"
+qrcode = { version = "=0.15.0", default-features = false, features = ["svg"] }
+
+[dev-dependencies]
+roxmltree = "=0.20.0"
