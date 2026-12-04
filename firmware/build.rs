@@ -1,6 +1,7 @@
 fn main() {
     check_chip_feature();
     emit_hotspot_password();
+    compress_page();
     embuild::espidf::sysenv::output();
 }
 
@@ -59,4 +60,25 @@ fn dotenv_value(content: &str) -> Option<String> {
         })
         .map(|value| value.trim().trim_matches('"').to_string())
         .find(|value| !value.is_empty())
+}
+
+/// The files of the control page. `src/http.rs` embeds the gzip copies.
+const PAGE_FILES: [&str; 3] = ["index.html", "app.css", "app.js"];
+
+/// Compress the page files with `gzip` into `OUT_DIR` as `<name>.gz`.
+/// The build stops when `gzip` is missing or fails.
+fn compress_page() {
+    let out_dir =
+        std::path::PathBuf::from(std::env::var_os("OUT_DIR").expect("cargo sets OUT_DIR"));
+    for name in PAGE_FILES {
+        let source = format!("../web/{name}");
+        println!("cargo:rerun-if-changed={source}");
+        let output = std::process::Command::new("gzip")
+            .args(["-9", "-n", "-c", &source])
+            .output()
+            .expect("the tool `gzip` must be installed");
+        assert!(output.status.success(), "gzip failed on {source}");
+        std::fs::write(out_dir.join(format!("{name}.gz")), output.stdout)
+            .expect("OUT_DIR is writable");
+    }
 }

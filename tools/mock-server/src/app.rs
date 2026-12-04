@@ -1,13 +1,9 @@
 //! The routes of the mock server. They do not use the network: tests call them directly.
 
 use tiny_http::Method;
+use tree_core::api::{self, Body, Buffer, Page, Request, Response};
 use tree_core::testing::FakeStore;
-use tree_core::{
-    EFFECTS, Engine, PixelPos, Reply, Rgb, SpiralParams, Status, command::ParseError,
-    spiral_positions,
-};
-
-use crate::sink::LastFrameSink;
+use tree_core::{Engine, PixelPos, PixelSink, SpiralParams, spiral_positions};
 
 const INDEX_HTML: &str = include_str!("../../../web/index.html");
 const APP_CSS: &str = include_str!("../../../web/app.css");
@@ -15,10 +11,6 @@ const APP_JS: &str = include_str!("../../../web/app.js");
 const PHONE_TEST_HTML: &str = include_str!("phone-test.html");
 
 const HTML: &str = "text/html; charset=utf-8";
-const CSS: &str = "text/css; charset=utf-8";
-const JS: &str = "text/javascript; charset=utf-8";
-const JSON: &str = "application/json";
-const BINARY: &str = "application/octet-stream";
 
 /// The model tree: 500 pixels on a cone of 2 m height. Lengths are in millimetres.
 const TREE: SpiralParams = SpiralParams {
@@ -46,18 +38,36 @@ impl Answer {
         }
     }
 
-    fn not_found() -> Self {
-        Self::new(404, JSON, r#"{"error":"not found"}"#)
-    }
-
-    fn bad_command(error: ParseError) -> Self {
-        Self::new(400, JSON, format!(r#"{{"error":"{error:?}"}}"#))
-    }
-
     /// The answer for a body that is too long or that is not UTF-8 text.
     pub fn bad_body() -> Self {
-        Self::new(400, JSON, r#"{"error":"BadBody"}"#)
+        Self::from(Response::bad_body())
     }
+}
+
+/// Return the text of a page file.
+fn page_text(page: Page) -> &'static str {
+    match page {
+        Page::Index => INDEX_HTML,
+        Page::Css => APP_CSS,
+        Page::Js => APP_JS,
+    }
+}
+
+impl From<Response<'_>> for Answer {
+    fn from(response: Response<'_>) -> Self {
+        let body = match response.body {
+            Body::Page(page) => page_text(page).as_bytes().to_vec(),
+            Body::Bytes(bytes) => bytes.to_vec(),
+        };
+        Self::new(response.status, response.content_type, body)
+    }
+}
+
+/// The mock server does not use the pixel output: the API reads the frame from the engine.
+struct NoSink;
+
+impl PixelSink for NoSink {
+    fn write_frame(&mut self, _: &tree_core::Frame) {}
 }
 
 /// Return the model tree positions. A bad model gives no positions.
@@ -65,38 +75,18 @@ fn tree_positions() -> Vec<PixelPos> {
     spiral_positions(&TREE).map_or_else(|_| Vec::new(), |p| p.to_vec())
 }
 
-fn hex(c: Rgb) -> String {
-    format!("{:02x}{:02x}{:02x}", c.r, c.g, c.b)
-}
-
-fn effect_names() -> String {
-    let names: Vec<String> = EFFECTS.iter().map(|e| format!("\"{}\"", e.name)).collect();
-    names.join(",")
-}
-
-/// Write the state as JSON. It has the effect list so that the page can show it.
-fn state_json(status: &Status, pixels: usize) -> String {
-    format!(
-        concat!(
-            r#"{{"on":{},"effect":"{}","brightness":{},"speed":{},"#,
-            r#""color_a":"{}","color_b":"{}","scanning":{},"#,
-            r#""effects":[{}],"pixels":{}}}"#
-        ),
-        status.on,
-        status.effect,
-        status.brightness,
-        status.speed,
-        hex(status.color_a),
-        hex(status.color_b),
-        status.scanning,
-        effect_names(),
-        pixels,
-    )
+fn api_method(method: &Method) -> api::Method {
+    match method {
+        Method::Get => api::Method::Get,
+        Method::Post => api::Method::Post,
+        _ => api::Method::Other,
+    }
 }
 
 /// The engine and the routes.
 pub struct App {
-    engine: Engine<LastFrameSink, FakeStore>,
+    engine: Engine<NoSink, FakeStore>,
+    buffer: Buffer,
 }
 
 impl Default for App {
@@ -108,73 +98,47 @@ impl Default for App {
 impl App {
     /// Make an app with the model tree and an empty store.
     pub fn new() -> Self {
-        let engine = Engine::new(
-            LastFrameSink::default(),
-            FakeStore::default(),
-            &tree_positions(),
-        );
-        Self { engine }
+        let engine = Engine::new(NoSink, FakeStore::default(), &tree_positions());
+        Self {
+            engine,
+            buffer: Buffer::default(),
+        }
     }
 
     /// Answer one request. `now_ms` is the time since the start of the server.
     /// The engine renders one frame first, so each answer has a fresh frame.
-    pub fn handle(&mut self, now_ms: u64, method: &Method, url: &str, body: &str) -> Answer {
+    /// The routes are in `tree_core::api`. This server adds `/phone-test`.
+    pub fn handle(&mut self, now_ms: u64, method: &Method, url: &str, body: &[u8]) -> Answer {
         self.engine.tick(now_ms);
-        let path = url.split('?').next().unwrap_or(url);
-        self.route(method, path, body)
-    }
-
-    fn route(&mut self, method: &Method, path: &str, body: &str) -> Answer {
-        match (method, path) {
-            (Method::Get, "/") => Answer::new(200, HTML, INDEX_HTML),
-            (Method::Get, "/app.css") => Answer::new(200, CSS, APP_CSS),
-            (Method::Get, "/app.js") => Answer::new(200, JS, APP_JS),
-            (Method::Get, "/phone-test") => Answer::new(200, HTML, PHONE_TEST_HTML),
-            _ => self.route_api(method, path, body),
+        if (method, url.split('?').next()) == (&Method::Get, Some("/phone-test")) {
+            return Answer::new(200, HTML, PHONE_TEST_HTML);
         }
-    }
-
-    fn route_api(&mut self, method: &Method, path: &str, body: &str) -> Answer {
-        match (method, path) {
-            (Method::Get, "/api/state") => self.state(),
-            (Method::Post, "/api/cmd") => self.command(body),
-            (Method::Get, "/api/frame") => self.frame(),
-            _ => Answer::not_found(),
-        }
-    }
-
-    fn state(&self) -> Answer {
-        let pixels = self.engine.sink().frame().pixels().len();
-        Answer::new(200, JSON, state_json(&self.engine.status(), pixels))
-    }
-
-    fn command(&mut self, body: &str) -> Answer {
-        match self.engine.execute_line(body) {
-            Ok(Reply::Done | Reply::Status(_)) => self.state(),
-            Err(error) => Answer::bad_command(error),
-        }
-    }
-
-    /// Return the colours as bytes: red, green and blue for each pixel.
-    fn frame(&self) -> Answer {
-        let pixels = self.engine.sink().frame().pixels();
-        let bytes: Vec<u8> = pixels.iter().flat_map(|c| [c.r, c.g, c.b]).collect();
-        Answer::new(200, BINARY, bytes)
+        let request = Request {
+            method: api_method(method),
+            path: url,
+            body,
+        };
+        api::handle(&mut self.engine, &request, &mut self.buffer).into()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tree_core::EFFECTS;
 
+    const CSS: &str = "text/css; charset=utf-8";
+    const JS: &str = "text/javascript; charset=utf-8";
+    const JSON: &str = "application/json";
+    const BINARY: &str = "application/octet-stream";
     const T0: u64 = 100_000;
 
     fn get(app: &mut App, path: &str) -> Answer {
-        app.handle(T0, &Method::Get, path, "")
+        app.handle(T0, &Method::Get, path, b"")
     }
 
     fn post(app: &mut App, path: &str, body: &str) -> Answer {
-        app.handle(T0, &Method::Post, path, body)
+        app.handle(T0, &Method::Post, path, body.as_bytes())
     }
 
     fn text(answer: &Answer) -> &str {
@@ -333,5 +297,12 @@ mod tests {
         assert_eq!(get(&mut app, "/nothing").status, 404);
         assert_eq!(get(&mut app, "/api/cmd").status, 404);
         assert_eq!(post(&mut app, "/api/state", "").status, 404);
+    }
+
+    #[test]
+    fn other_methods_give_404() {
+        let mut app = App::new();
+        let answer = app.handle(T0, &Method::Put, "/api/state", b"");
+        assert_eq!(answer.status, 404);
     }
 }

@@ -1,0 +1,117 @@
+//! The HTTP server and mDNS. The routes are in `tree_core::api`. This file
+//! only connects them to `EspHttpServer`.
+
+use std::sync::{Arc, Mutex, PoisonError};
+
+use esp_idf_svc::http::Method as HttpMethod;
+use esp_idf_svc::http::server::{Configuration, EspHttpConnection, EspHttpServer, Request};
+use esp_idf_svc::io::{EspIOError, Read, Write};
+use esp_idf_svc::mdns::EspMdns;
+use esp_idf_svc::sys::EspError;
+use tree_core::Engine;
+use tree_core::api::{
+    self, Body, Buffer, MAX_BODY, Method, Page, Request as ApiRequest, Response, read_body,
+};
+
+use crate::nvs::NvsStore;
+use crate::pixels::RmtPixels;
+
+const INDEX_GZ: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/index.html.gz"));
+const APP_CSS_GZ: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/app.css.gz"));
+const APP_JS_GZ: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/app.js.gz"));
+
+/// The mDNS name. The page is at `http://choinka.local`.
+const HOSTNAME: &str = "choinka";
+const HTTP_PORT: u16 = 80;
+/// The stack of one HTTP task in bytes. A handler holds the 3 KB response buffer.
+const HTTP_STACK: usize = 10240;
+
+/// The engine that the render task and the HTTP handlers share.
+pub type SharedEngine = Arc<Mutex<Engine<RmtPixels, NvsStore>>>;
+
+fn page_gz(page: Page) -> &'static [u8] {
+    match page {
+        Page::Index => INDEX_GZ,
+        Page::Css => APP_CSS_GZ,
+        Page::Js => APP_JS_GZ,
+    }
+}
+
+fn api_method(method: HttpMethod) -> Method {
+    match method {
+        HttpMethod::Get => Method::Get,
+        HttpMethod::Post => Method::Post,
+        _ => Method::Other,
+    }
+}
+
+/// Send the response. A page is sent as gzip.
+fn send(
+    request: Request<&mut EspHttpConnection<'_>>,
+    response: &Response<'_>,
+) -> Result<(), EspIOError> {
+    let (bytes, is_page) = match response.body {
+        Body::Page(page) => (page_gz(page), true),
+        Body::Bytes(bytes) => (bytes, false),
+    };
+    let headers = [
+        ("Content-Type", response.content_type),
+        ("Cache-Control", "no-store"),
+        ("Content-Encoding", "gzip"),
+    ];
+    let count = if is_page { 3 } else { 2 };
+    let mut writer = request.into_response(response.status, None, &headers[..count])?;
+    writer.write_all(bytes)
+}
+
+/// Answer one request with `tree_core::api::handle`.
+fn serve(
+    engine: &SharedEngine,
+    mut request: Request<&mut EspHttpConnection<'_>>,
+) -> Result<(), EspIOError> {
+    let method = api_method(request.method());
+    let path = request.uri().to_string();
+    let mut body = [0u8; MAX_BODY + 1];
+    let Ok(length) = read_body(|buf| request.read(buf), &mut body) else {
+        return send(request, &Response::bad_body());
+    };
+    let mut out = Buffer::default();
+    let response = {
+        let mut engine = engine.lock().unwrap_or_else(PoisonError::into_inner);
+        let api_request = ApiRequest {
+            method,
+            path: &path,
+            body: &body[..length],
+        };
+        api::handle(&mut engine, &api_request, &mut out)
+    };
+    send(request, &response)
+}
+
+/// Start the HTTP server on port 80. The server uses one wildcard route for
+/// each method. `tree_core::api::handle` finds the route and gives 404 for
+/// an unknown path.
+pub fn start_server(engine: &SharedEngine) -> Result<EspHttpServer<'static>, EspError> {
+    let config = Configuration {
+        http_port: HTTP_PORT,
+        stack_size: HTTP_STACK,
+        uri_match_wildcard: true,
+        lru_purge_enable: true,
+        ..Default::default()
+    };
+    let mut server = EspHttpServer::new(&config)?;
+    for method in [HttpMethod::Get, HttpMethod::Post] {
+        let engine = Arc::clone(engine);
+        server.fn_handler("/*", method, move |request| serve(&engine, request))?;
+    }
+    Ok(server)
+}
+
+/// Start mDNS. The name is `choinka.local`. Keep the returned value alive.
+pub fn start_mdns() -> Result<EspMdns, EspError> {
+    let mut mdns = EspMdns::take()?;
+    mdns.set_hostname(HOSTNAME)?;
+    mdns.set_instance_name("Choinka")?;
+    mdns.add_service(None, "_http", "_tcp", HTTP_PORT, &[])?;
+    Ok(mdns)
+}

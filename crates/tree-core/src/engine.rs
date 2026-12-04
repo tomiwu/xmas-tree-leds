@@ -45,7 +45,7 @@ fn on_off(flag: bool) -> &'static str {
     if flag { "on" } else { "off" }
 }
 
-fn hex(c: Rgb) -> impl fmt::Display {
+pub(crate) fn hex(c: Rgb) -> impl fmt::Display {
     struct Hex(Rgb);
     impl fmt::Display for Hex {
         fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -159,6 +159,11 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
         let mut buf = [0u8; CONFIG_LEN];
         let len = encode_config(&self.config, &mut buf).map_err(|_| StoreError::Io)?;
         self.store.set(CONFIG_KEY, &buf[..len])
+    }
+
+    /// Return the last rendered frame. The API reads it for `/api/frame`.
+    pub fn frame(&self) -> &Frame {
+        &self.frame
     }
 
     /// Return the sink. Tests use it to read the frames.

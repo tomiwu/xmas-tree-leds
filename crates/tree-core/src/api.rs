@@ -1,0 +1,552 @@
+//! The HTTP API. The firmware and `mock-server` share this code.
+//!
+//! The host program reads the request from the network and calls `handle`. It
+//! sends the `Response` back. The host program also supplies the page files,
+//! because the firmware sends them as gzip and `mock-server` sends them as text.
+//!
+//! Routes:
+//!
+//! | Method | Path | Answer |
+//! |--------|------|--------|
+//! | GET | `/`, `/app.css`, `/app.js` | A page file (`Body::Page`). |
+//! | GET | `/api/state` | The state as JSON. |
+//! | POST | `/api/cmd` | Do the command in the body. The answer is the state. |
+//! | GET | `/api/frame` | The colours as bytes: red, green and blue for each pixel. |
+
+use core::fmt::{self, Write};
+
+use crate::command::ParseError;
+use crate::effect::EFFECTS;
+use crate::engine::{Engine, Reply, Status, hex};
+use crate::frame::MAX_PIXELS;
+use crate::ports::{KvStore, PixelSink};
+
+/// The longest command body in bytes. A command is one short line.
+pub const MAX_BODY: usize = 1024;
+
+/// The size of the response buffer. The largest answer is a frame of `MAX_PIXELS` pixels.
+pub const RESPONSE_MAX: usize = MAX_PIXELS * 3;
+
+const JSON: &str = "application/json";
+const BINARY: &str = "application/octet-stream";
+const HTML: &str = "text/html; charset=utf-8";
+const CSS: &str = "text/css; charset=utf-8";
+const JS: &str = "text/javascript; charset=utf-8";
+
+/// The HTTP method of a request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Method {
+    Get,
+    Post,
+    /// Any other method. No route uses it.
+    Other,
+}
+
+/// One request. `path` can have a query string. The handler ignores it.
+#[derive(Clone, Copy, Debug)]
+pub struct Request<'a> {
+    pub method: Method,
+    pub path: &'a str,
+    pub body: &'a [u8],
+}
+
+/// A file of the control page. The host program has the bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Page {
+    Index,
+    Css,
+    Js,
+}
+
+impl Page {
+    /// Return the `Content-Type` of the file.
+    pub const fn content_type(self) -> &'static str {
+        match self {
+            Self::Index => HTML,
+            Self::Css => CSS,
+            Self::Js => JS,
+        }
+    }
+}
+
+/// A buffer for the body of one response. It does not allocate.
+#[derive(Debug, Default)]
+pub struct Buffer {
+    bytes: heapless::Vec<u8, RESPONSE_MAX>,
+}
+
+impl Buffer {
+    /// Return the bytes that the handler wrote.
+    pub fn as_slice(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    fn clear(&mut self) {
+        self.bytes.clear();
+    }
+
+    fn push(&mut self, bytes: &[u8]) -> fmt::Result {
+        self.bytes.extend_from_slice(bytes).map_err(|_| fmt::Error)
+    }
+}
+
+impl fmt::Write for Buffer {
+    fn write_str(&mut self, text: &str) -> fmt::Result {
+        self.push(text.as_bytes())
+    }
+}
+
+/// The body of a response.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Body<'a> {
+    /// The host program sends this page file.
+    Page(Page),
+    /// The host program sends these bytes.
+    Bytes(&'a [u8]),
+}
+
+/// The answer to one request.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Response<'a> {
+    pub status: u16,
+    pub content_type: &'static str,
+    pub body: Body<'a>,
+}
+
+impl<'a> Response<'a> {
+    fn page(page: Page) -> Self {
+        Self {
+            status: 200,
+            content_type: page.content_type(),
+            body: Body::Page(page),
+        }
+    }
+
+    fn bytes(status: u16, content_type: &'static str, bytes: &'a [u8]) -> Self {
+        Self {
+            status,
+            content_type,
+            body: Body::Bytes(bytes),
+        }
+    }
+
+    fn not_found() -> Self {
+        Self::bytes(404, JSON, br#"{"error":"not found"}"#)
+    }
+
+    fn internal() -> Self {
+        Self::bytes(500, JSON, br#"{"error":"buffer full"}"#)
+    }
+
+    /// The answer for a body that is too long or that is not UTF-8 text.
+    pub fn bad_body() -> Self {
+        Self::bytes(400, JSON, br#"{"error":"BadBody"}"#)
+    }
+}
+
+/// Make the response from the text that the handler wrote in `out`.
+/// A write error means that the buffer is full.
+fn reply<'a>(
+    status: u16,
+    content_type: &'static str,
+    written: fmt::Result,
+    out: &'a Buffer,
+) -> Response<'a> {
+    match written {
+        Ok(()) => Response::bytes(status, content_type, out.as_slice()),
+        Err(fmt::Error) => Response::internal(),
+    }
+}
+
+fn write_effects(w: &mut impl fmt::Write) -> fmt::Result {
+    for (index, effect) in EFFECTS.iter().enumerate() {
+        let separator = if index == 0 { "" } else { "," };
+        write!(w, "{separator}\"{}\"", effect.name)?;
+    }
+    Ok(())
+}
+
+/// Write the state as JSON. It has the effect list so that the page can show it.
+fn write_state(w: &mut impl fmt::Write, status: &Status, pixels: usize) -> fmt::Result {
+    write!(
+        w,
+        concat!(
+            r#"{{"on":{},"effect":"{}","brightness":{},"speed":{},"#,
+            r#""color_a":"{}","color_b":"{}","scanning":{},"effects":["#
+        ),
+        status.on,
+        status.effect,
+        status.brightness,
+        status.speed,
+        hex(status.color_a),
+        hex(status.color_b),
+        status.scanning,
+    )?;
+    write_effects(w)?;
+    write!(w, r#"],"pixels":{pixels}}}"#)
+}
+
+fn state<'a, S: PixelSink, K: KvStore>(engine: &Engine<S, K>, out: &'a mut Buffer) -> Response<'a> {
+    let written = write_state(out, &engine.status(), engine.frame().pixels().len());
+    reply(200, JSON, written, out)
+}
+
+fn frame<'a, S: PixelSink, K: KvStore>(engine: &Engine<S, K>, out: &'a mut Buffer) -> Response<'a> {
+    let pixels = engine.frame().pixels();
+    let written = pixels.iter().try_for_each(|c| out.push(&[c.r, c.g, c.b]));
+    reply(200, BINARY, written, out)
+}
+
+fn bad_command(error: ParseError, out: &mut Buffer) -> Response<'_> {
+    let written = write!(out, r#"{{"error":"{error:?}"}}"#);
+    reply(400, JSON, written, out)
+}
+
+/// Return the command line. A long body or a body that is not UTF-8 gives `None`.
+/// The handler does not cut a long command.
+fn command_line(body: &[u8]) -> Option<&str> {
+    core::str::from_utf8(body)
+        .ok()
+        .filter(|line| line.len() <= MAX_BODY)
+}
+
+fn command<'a, S: PixelSink, K: KvStore>(
+    engine: &mut Engine<S, K>,
+    body: &[u8],
+    out: &'a mut Buffer,
+) -> Response<'a> {
+    let Some(line) = command_line(body) else {
+        return Response::bad_body();
+    };
+    match engine.execute_line(line) {
+        Ok(Reply::Done | Reply::Status(_)) => state(engine, out),
+        Err(error) => bad_command(error, out),
+    }
+}
+
+fn page_for(method: Method, path: &str) -> Option<Page> {
+    match (method, path) {
+        (Method::Get, "/") => Some(Page::Index),
+        (Method::Get, "/app.css") => Some(Page::Css),
+        (Method::Get, "/app.js") => Some(Page::Js),
+        _ => None,
+    }
+}
+
+fn api<'a, S: PixelSink, K: KvStore>(
+    engine: &mut Engine<S, K>,
+    request: &Request<'_>,
+    path: &str,
+    out: &'a mut Buffer,
+) -> Response<'a> {
+    match (request.method, path) {
+        (Method::Get, "/api/state") => state(engine, out),
+        (Method::Post, "/api/cmd") => command(engine, request.body, out),
+        (Method::Get, "/api/frame") => frame(engine, out),
+        _ => Response::not_found(),
+    }
+}
+
+/// Answer one request. The handler does not render: the caller ticks the
+/// engine. `out` holds the body of a JSON or binary answer.
+pub fn handle<'a, S: PixelSink, K: KvStore>(
+    engine: &mut Engine<S, K>,
+    request: &Request<'_>,
+    out: &'a mut Buffer,
+) -> Response<'a> {
+    out.clear();
+    let path = request.path.split('?').next().unwrap_or_default();
+    match page_for(request.method, path) {
+        Some(page) => Response::page(page),
+        None => api(engine, request, path, out),
+    }
+}
+
+/// Read a request body into `buf`. `read` is the read function of the server.
+/// The loop stops when `buf` is full or when `read` gives 0 bytes.
+/// Return the number of bytes in `buf`.
+pub fn read_body<E>(
+    mut read: impl FnMut(&mut [u8]) -> Result<usize, E>,
+    buf: &mut [u8],
+) -> Result<usize, E> {
+    let mut filled = 0;
+    while filled < buf.len() {
+        let count = read(&mut buf[filled..])?;
+        if count == 0 {
+            break;
+        }
+        filled += count;
+    }
+    Ok(filled)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::Config;
+    use crate::frame::PixelPos;
+    use crate::testing::{FakeSink, FakeStore};
+    use std::string::String;
+    use std::vec::Vec;
+
+    const T0: u64 = 100_000;
+
+    fn engine() -> Engine<FakeSink, FakeStore> {
+        let positions = [
+            PixelPos::new(0, 0, 0),
+            PixelPos::new(0, 0, 500),
+            PixelPos::new(0, 0, 900),
+        ];
+        let mut engine = Engine::new(FakeSink::default(), FakeStore::default(), &positions);
+        let config = Config {
+            pixel_count: 3,
+            ..Config::default()
+        };
+        engine.set_config(config).unwrap();
+        engine
+    }
+
+    fn call(
+        engine: &mut Engine<FakeSink, FakeStore>,
+        method: Method,
+        path: &str,
+        body: &[u8],
+    ) -> (u16, &'static str, Result<Page, Vec<u8>>) {
+        let mut out = Buffer::default();
+        let request = Request { method, path, body };
+        let response = handle(engine, &request, &mut out);
+        let body = match response.body {
+            Body::Page(page) => Ok(page),
+            Body::Bytes(bytes) => Err(bytes.to_vec()),
+        };
+        (response.status, response.content_type, body)
+    }
+
+    fn text(body: Result<Page, Vec<u8>>) -> String {
+        String::from_utf8(body.unwrap_err()).unwrap()
+    }
+
+    fn get(engine: &mut Engine<FakeSink, FakeStore>, path: &str) -> (u16, &'static str, String) {
+        let (status, content_type, body) = call(engine, Method::Get, path, b"");
+        (status, content_type, text(body))
+    }
+
+    fn post(engine: &mut Engine<FakeSink, FakeStore>, body: &str) -> (u16, String) {
+        let (status, _, body) = call(engine, Method::Post, "/api/cmd", body.as_bytes());
+        (status, text(body))
+    }
+
+    #[test]
+    fn page_routes_give_their_files() {
+        let mut engine = engine();
+        for (path, page, content_type) in [
+            ("/", Page::Index, HTML),
+            ("/app.css", Page::Css, CSS),
+            ("/app.js", Page::Js, JS),
+        ] {
+            let answer = call(&mut engine, Method::Get, path, b"");
+            assert_eq!(answer, (200, content_type, Ok(page)), "{path}");
+        }
+    }
+
+    #[test]
+    fn state_is_json_with_the_effect_list() {
+        let (status, content_type, body) = get(&mut engine(), "/api/state");
+        assert_eq!((status, content_type), (200, JSON));
+        let names: Vec<String> = EFFECTS
+            .iter()
+            .map(|e| std::format!("\"{}\"", e.name))
+            .collect();
+        let expected = std::format!(
+            concat!(
+                r#"{{"on":true,"effect":"{}","brightness":100,"speed":25,"#,
+                r#""color_a":"ffffff","color_b":"000000","scanning":false,"#,
+                r#""effects":[{}],"pixels":3}}"#
+            ),
+            EFFECTS[0].name,
+            names.join(","),
+        );
+        assert_eq!(body, expected);
+    }
+
+    #[test]
+    fn command_changes_the_state() {
+        let mut engine = engine();
+        let (status, body) = post(&mut engine, "brightness 40");
+        assert_eq!(status, 200);
+        assert!(body.contains(r#""brightness":40"#));
+        assert!(post(&mut engine, "color a 00ff10").1.contains("00ff10"));
+        assert!(post(&mut engine, "off").1.contains(r#""on":false"#));
+        assert!(post(&mut engine, "status").1.contains(r#""on":false"#));
+        assert!(get(&mut engine, "/api/state").2.contains(r#""on":false"#));
+    }
+
+    #[test]
+    fn bad_command_gives_400() {
+        let mut engine = engine();
+        let (status, body) = post(&mut engine, "effect nothing");
+        assert_eq!(
+            (status, body.as_str()),
+            (400, r#"{"error":"UnknownEffect"}"#)
+        );
+        assert_eq!(post(&mut engine, "").0, 400);
+    }
+
+    #[test]
+    fn long_body_and_bad_text_give_bad_body() {
+        let mut engine = engine();
+        let long = std::format!("speed 30{}", " ".repeat(MAX_BODY));
+        let (status, body) = post(&mut engine, &long);
+        assert_eq!((status, body.as_str()), (400, r#"{"error":"BadBody"}"#));
+        let exact = std::format!("speed 30{}", " ".repeat(MAX_BODY - 8));
+        assert!(post(&mut engine, &exact).1.contains(r#""speed":30"#));
+        let (status, _, body) = call(&mut engine, Method::Post, "/api/cmd", &[0xff, 0xfe]);
+        assert_eq!(
+            (status, text(body).as_str()),
+            (400, r#"{"error":"BadBody"}"#)
+        );
+    }
+
+    #[test]
+    fn bad_body_response_is_json() {
+        let response = Response::bad_body();
+        assert_eq!((response.status, response.content_type), (400, JSON));
+        assert_eq!(response.body, Body::Bytes(br#"{"error":"BadBody"}"#));
+    }
+
+    #[test]
+    fn frame_has_three_bytes_for_each_pixel() {
+        let mut engine = engine();
+        post(&mut engine, "effect solid");
+        post(&mut engine, "color a ff0000");
+        engine.tick(T0);
+        let (status, content_type, body) = call(&mut engine, Method::Get, "/api/frame", b"");
+        assert_eq!((status, content_type), (200, BINARY));
+        assert_eq!(body.unwrap_err(), [255, 0, 0].repeat(3));
+    }
+
+    #[test]
+    fn off_gives_a_black_frame() {
+        let mut engine = engine();
+        post(&mut engine, "off");
+        engine.tick(T0);
+        let body = call(&mut engine, Method::Get, "/api/frame", b"").2;
+        assert_eq!(body.unwrap_err(), [0; 9]);
+    }
+
+    #[test]
+    fn the_largest_frame_fits_the_buffer() {
+        let mut engine = engine();
+        let config = Config {
+            pixel_count: MAX_PIXELS as u16,
+            ..Config::default()
+        };
+        engine.set_config(config).unwrap();
+        let body = call(&mut engine, Method::Get, "/api/frame", b"").2;
+        assert_eq!(body.unwrap_err().len(), RESPONSE_MAX);
+    }
+
+    #[test]
+    fn query_string_is_ignored() {
+        assert_eq!(get(&mut engine(), "/api/state?x=1").0, 200);
+        let answer = call(&mut engine(), Method::Get, "/?v=2", b"");
+        assert_eq!(answer.2, Ok(Page::Index));
+    }
+
+    #[test]
+    fn unknown_route_and_wrong_method_give_404() {
+        let mut engine = engine();
+        let (status, content_type, body) = get(&mut engine, "/missing");
+        assert_eq!((status, content_type), (404, JSON));
+        assert_eq!(body, r#"{"error":"not found"}"#);
+        assert_eq!(get(&mut engine, "/api/cmd").0, 404);
+        for (method, path) in [
+            (Method::Post, "/api/state"),
+            (Method::Post, "/"),
+            (Method::Other, "/api/frame"),
+            (Method::Other, "/"),
+        ] {
+            assert_eq!(call(&mut engine, method, path, b"").0, 404, "{path}");
+        }
+    }
+
+    #[test]
+    fn a_full_buffer_gives_500() {
+        let mut out = Buffer::default();
+        let response = reply(200, JSON, Err(fmt::Error), &out);
+        assert_eq!(response.status, 500);
+        assert_eq!(response.body, Body::Bytes(br#"{"error":"buffer full"}"#));
+        assert!(out.push(&[0; RESPONSE_MAX]).is_ok());
+        assert!(out.write_str("x").is_err());
+    }
+
+    struct Failing;
+
+    impl fmt::Write for Failing {
+        fn write_str(&mut self, _: &str) -> fmt::Result {
+            Err(fmt::Error)
+        }
+    }
+
+    #[test]
+    fn write_errors_are_returned() {
+        let status = engine().status();
+        assert!(write_state(&mut Failing, &status, 3).is_err());
+        assert!(write_effects(&mut Failing).is_err());
+    }
+
+    #[test]
+    fn handle_clears_the_buffer_of_the_last_answer() {
+        let mut engine = engine();
+        let mut out = Buffer::default();
+        let request = |path| Request {
+            method: Method::Get,
+            path,
+            body: b"",
+        };
+        handle(&mut engine, &request("/api/frame"), &mut out);
+        let response = handle(&mut engine, &request("/api/state"), &mut out);
+        let Body::Bytes(bytes) = response.body else {
+            panic!("the state is not a page");
+        };
+        assert!(bytes.starts_with(b"{\"on\""));
+    }
+
+    #[test]
+    fn page_content_types() {
+        assert_eq!(Page::Index.content_type(), HTML);
+        assert_eq!(Page::Css.content_type(), CSS);
+        assert_eq!(Page::Js.content_type(), JS);
+    }
+
+    #[test]
+    fn read_body_reads_until_the_end() {
+        let mut chunks = [&b"ab"[..], b"cde", b""].into_iter();
+        let mut buf = [0u8; 16];
+        let read = |out: &mut [u8]| -> Result<usize, ()> {
+            let chunk = chunks.next().unwrap_or_default();
+            out[..chunk.len()].copy_from_slice(chunk);
+            Ok(chunk.len())
+        };
+        assert_eq!(read_body(read, &mut buf), Ok(5));
+        assert_eq!(&buf[..5], b"abcde");
+    }
+
+    #[test]
+    fn read_body_stops_when_the_buffer_is_full() {
+        let mut buf = [0u8; 4];
+        let read = |out: &mut [u8]| -> Result<usize, ()> {
+            out.fill(b'x');
+            Ok(out.len())
+        };
+        assert_eq!(read_body(read, &mut buf), Ok(4));
+        assert_eq!(&buf, b"xxxx");
+    }
+
+    #[test]
+    fn read_body_returns_the_read_error() {
+        let mut buf = [0u8; 4];
+        let result = read_body(|_: &mut [u8]| Err::<usize, _>("closed"), &mut buf);
+        assert_eq!(result, Err("closed"));
+    }
+}

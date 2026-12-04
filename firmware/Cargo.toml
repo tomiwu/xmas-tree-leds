@@ -20,6 +20,10 @@ tree-core = { path = "../crates/tree-core" }
 [build-dependencies]
 embuild = "0.33.7"
 
+# The mDNS component of ESP-IDF (PRD O8). It gives `esp_idf_svc::mdns`.
+[[package.metadata.esp-idf-sys.extra_components]]
+remote_component = { name = "espressif/mdns", version = "1.15.1" }
+
 [profile.release]
 opt-level = "s"
 
