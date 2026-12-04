@@ -28,4 +28,8 @@ impl KvStore for NvsStore {
     fn set(&mut self, key: &str, value: &[u8]) -> Result<(), StoreError> {
         self.nvs.set_blob(key, value).map_err(|_| StoreError::Io)
     }
+
+    fn remove(&mut self, key: &str) -> Result<(), StoreError> {
+        self.nvs.remove(key).map(drop).map_err(|_| StoreError::Io)
+    }
 }

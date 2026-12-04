@@ -13,6 +13,7 @@ pub mod effect;
 pub mod engine;
 pub mod frame;
 pub mod gamma;
+pub mod map;
 pub mod net;
 pub mod order;
 pub mod ports;
@@ -31,6 +32,9 @@ pub use effect::{EFFECTS, Effect, EffectFn, Params, find_effect, render};
 pub use engine::{CONFIG_KEY, Engine, Reply, Status};
 pub use frame::{Frame, FrameError, MAX_PIXELS, PixelPos};
 pub use gamma::GammaTable;
+pub use map::{
+    MAP_KEY, MAP_MAX, MapError, clear_map, default_positions, load_positions, parse_map, save_map,
+};
 pub use net::{
     CREDENTIALS_KEY, CREDENTIALS_LEN, Credentials, HOTSPOT_PASSWORD_KEY, HOTSPOT_SSID,
     HotspotPassword, NetError, RETRY_INTERVAL_MS, STATION_TIMEOUT_MS, WifiControl, WifiManager,

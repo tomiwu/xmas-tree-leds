@@ -7,6 +7,7 @@ use crate::command::{Command, ParseError, Slot};
 use crate::config::Config;
 use crate::effect::{EFFECTS, Effect, Params, find_effect, render};
 use crate::frame::{Frame, FrameError, MAX_PIXELS, PixelPos};
+use crate::map::{MapError, clear_map, default_positions, load_positions, save_map};
 use crate::ports::{KvStore, PixelSink, StoreError};
 use crate::power::{effective_percent, limit_power};
 use crate::storage::{CONFIG_LEN, decode_config, encode_config};
@@ -142,6 +143,40 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
             .extend(positions.iter().copied().take(MAX_PIXELS));
         engine.set_speed(DEFAULT_SPEED);
         engine
+    }
+
+    /// Make an engine for the boot. It loads the `Config` and the positions from
+    /// `store`. A missing or damaged record gives the default `Config` or the
+    /// computed spiral.
+    pub fn from_store(sink: S, store: K) -> Self {
+        let count = load_config(&store).pixel_count;
+        let positions = load_positions(&store, count);
+        Self::new(sink, store, &positions)
+    }
+
+    /// Return the store. Tests use it to read and break the saved data.
+    #[cfg(test)]
+    pub(crate) fn store_mut(&mut self) -> &mut K {
+        &mut self.store
+    }
+
+    /// Return the pixel positions.
+    pub fn positions(&self) -> &[PixelPos] {
+        &self.positions
+    }
+
+    /// Check a map record, save it and use its positions.
+    /// The record must have one position for each pixel.
+    pub fn save_map(&mut self, bytes: &[u8]) -> Result<(), MapError> {
+        self.positions = save_map(&mut self.store, bytes, self.config.pixel_count)?;
+        Ok(())
+    }
+
+    /// Delete the saved map and use the computed spiral.
+    pub fn clear_map(&mut self) -> Result<(), StoreError> {
+        clear_map(&mut self.store)?;
+        self.positions = default_positions(self.config.pixel_count);
+        Ok(())
     }
 
     /// Return the time of the last `tick` in milliseconds since the boot. It is 0
@@ -526,6 +561,70 @@ mod tests {
             ..Config::default()
         };
         assert_eq!(engine.set_config(big), Err(FrameError::TooManyPixels));
+    }
+
+    fn map_record(count: usize) -> std::vec::Vec<u8> {
+        let positions = std::vec![PixelPos::new(1, 2, 3); count];
+        let mut buf = std::vec![0u8; crate::storage::positions_len(count)];
+        crate::storage::encode_positions(&positions, &mut buf).unwrap();
+        buf
+    }
+
+    #[test]
+    fn boot_with_an_empty_store_gives_defaults() {
+        let engine = Engine::from_store(FakeSink::default(), FakeStore::default());
+        assert_eq!(engine.config(), &Config::default());
+        assert_eq!(engine.positions(), default_positions(500).as_slice());
+    }
+
+    #[test]
+    fn boot_with_damaged_data_gives_defaults() {
+        let mut store = FakeStore::default();
+        store.entries.insert(CONFIG_KEY.into(), std::vec![9; 20]);
+        store
+            .entries
+            .insert(crate::MAP_KEY.into(), std::vec![9; 20]);
+        let engine = Engine::from_store(FakeSink::default(), store);
+        assert_eq!(engine.config(), &Config::default());
+        assert_eq!(engine.positions(), default_positions(500).as_slice());
+    }
+
+    #[test]
+    fn boot_loads_the_saved_config_and_map() {
+        let mut engine = engine();
+        engine.save_config().unwrap();
+        engine.save_map(&map_record(3)).unwrap();
+        let store = FakeStore {
+            entries: engine.store.entries.clone(),
+            fail: false,
+        };
+        let booted = Engine::from_store(FakeSink::default(), store);
+        assert_eq!(booted.config().pixel_count, 3);
+        assert_eq!(booted.positions(), [PixelPos::new(1, 2, 3); 3]);
+    }
+
+    #[test]
+    fn a_saved_map_replaces_the_positions_and_a_delete_restores_the_spiral() {
+        let mut engine = engine();
+        assert_eq!(engine.save_map(&map_record(3)), Ok(()));
+        assert_eq!(engine.positions(), [PixelPos::new(1, 2, 3); 3]);
+        assert_eq!(engine.clear_map(), Ok(()));
+        assert_eq!(engine.positions(), default_positions(3).as_slice());
+        assert!(engine.store.entries.is_empty());
+    }
+
+    #[test]
+    fn a_bad_map_does_not_change_the_positions() {
+        let mut engine = engine();
+        assert_eq!(engine.save_map(&map_record(2)), Err(MapError::WrongCount));
+        assert_eq!(engine.positions(), positions().as_slice());
+        engine.store.fail = true;
+        assert_eq!(
+            engine.save_map(&map_record(3)),
+            Err(MapError::Store(StoreError::Io))
+        );
+        assert_eq!(engine.clear_map(), Err(StoreError::Io));
+        assert_eq!(engine.positions(), positions().as_slice());
     }
 
     #[test]

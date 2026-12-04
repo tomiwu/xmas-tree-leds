@@ -52,6 +52,14 @@ impl KvStore for FakeStore {
         self.entries.insert(key.into(), value.into());
         Ok(())
     }
+
+    fn remove(&mut self, key: &str) -> Result<(), StoreError> {
+        if self.fail {
+            return Err(StoreError::Io);
+        }
+        self.entries.remove(key);
+        Ok(())
+    }
 }
 
 /// A clock that the test sets by hand.

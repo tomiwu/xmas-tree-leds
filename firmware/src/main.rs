@@ -15,9 +15,7 @@ use esp_idf_svc::log::EspLogger;
 use esp_idf_svc::nvs::EspDefaultNvsPartition;
 use esp_idf_svc::sys::EspError;
 use esp_idf_svc::wifi::{BlockingWifi, EspWifi};
-use tree_core::{
-    Engine, SpiralParams, WifiManager, load_credentials, load_hotspot_password, spiral_positions,
-};
+use tree_core::{Engine, WifiManager, load_credentials, load_hotspot_password};
 
 use crate::nvs::NvsStore;
 use crate::pixels::{RmtPixels, spawn_render_task};
@@ -27,15 +25,6 @@ const CHIP: &str = if cfg!(feature = "esp32s3") {
     "esp32s3"
 } else {
     "esp32"
-};
-
-/// The tree shape for the computed positions until the mapping scan runs (PRD D6).
-const DEFAULT_TREE: SpiralParams = SpiralParams {
-    count: 500,
-    height: 3000.0,
-    base_diameter: 1000.0,
-    top_diameter: 0.0,
-    turn_spacing: 250.0,
 };
 
 /// The time between two checks of the Wi-Fi state.
@@ -54,9 +43,9 @@ fn main() -> Result<(), EspError> {
         .expect("build.rs checks the default hotspot password");
     let pixels = RmtPixels::new(peripherals.rmt, pins::data_pin(peripherals.pins))?;
     log::info!("pixels: data on GPIO {}", pins::DATA_GPIO);
-    let positions = spiral_positions(&DEFAULT_TREE).expect("the default tree is valid");
-    let render_store = NvsStore::new(partition.clone())?;
-    let engine = Arc::new(Mutex::new(Engine::new(pixels, render_store, &positions)));
+    let engine_store = NvsStore::new(partition.clone())?;
+    // The engine loads the config and the positions. Bad or missing data gives the defaults.
+    let engine = Arc::new(Mutex::new(Engine::from_store(pixels, engine_store)));
     let clock = Instant::now();
     spawn_render_task(Arc::clone(&engine), clock).expect("the render task starts");
 

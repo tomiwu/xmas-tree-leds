@@ -1,0 +1,6 @@
+# Name,   Type, SubType, Offset,   Size,     Flags
+# The flash is 4 MB. The NVS partition has 24 KB (6 pages). It holds the
+# configuration, the pixel positions and the Wi-Fi data.
+nvs,      data, nvs,     0x9000,   0x6000,
+phy_init, data, phy,     0xf000,   0x1000,
+factory,  app,  factory, 0x10000,  0x3E0000,

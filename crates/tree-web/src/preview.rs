@@ -37,6 +37,10 @@ impl KvStore for NoStore {
     fn set(&mut self, _key: &str, _value: &[u8]) -> Result<(), StoreError> {
         Ok(())
     }
+
+    fn remove(&mut self, _key: &str) -> Result<(), StoreError> {
+        Ok(())
+    }
 }
 
 /// Return the computed spiral for `count` pixels. A bad count gives no positions.

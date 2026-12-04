@@ -1,0 +1,219 @@
+//! The saved pixel positions (the map). The boot code and the HTTP routes use these functions.
+//!
+//! The `KvStore` holds the map as one record from `storage`. A missing or damaged
+//! record gives the computed spiral.
+
+use crate::frame::{MAX_PIXELS, PixelPos};
+use crate::ports::{KvStore, StoreError};
+use crate::spiral::{Positions, SpiralParams, spiral_positions};
+use crate::storage::decode_positions;
+
+/// The key of the saved map in the `KvStore`.
+pub const MAP_KEY: &str = "map";
+
+/// The longest map record in bytes. This is 4 KB.
+pub const MAP_MAX: usize = 4096;
+
+/// The tree shape for the computed positions until the mapping scan runs (PRD D6).
+/// Lengths are in millimetres. `count` is set from the `Config`.
+const DEFAULT_TREE: SpiralParams = SpiralParams {
+    count: 500,
+    height: 3000.0,
+    base_diameter: 1000.0,
+    top_diameter: 0.0,
+    turn_spacing: 250.0,
+};
+
+/// An error from a map upload.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MapError {
+    /// The record has more than `MAP_MAX` bytes.
+    TooLong,
+    /// The record is damaged: the CRC, the version or the size is wrong.
+    Invalid,
+    /// The record has not the same number of positions as the pixel count.
+    WrongCount,
+    /// The store could not save the record.
+    Store(StoreError),
+}
+
+/// Return the computed spiral for `count` pixels. A count below 2 gives no positions.
+pub fn default_positions(count: u16) -> Positions {
+    let params = SpiralParams {
+        count: usize::from(count),
+        ..DEFAULT_TREE
+    };
+    spiral_positions(&params).unwrap_or_default()
+}
+
+/// Check a map record. Return its positions when the record is not damaged
+/// and has `count` positions.
+pub fn parse_map(bytes: &[u8], count: u16) -> Result<Positions, MapError> {
+    if bytes.len() > MAP_MAX {
+        return Err(MapError::TooLong);
+    }
+    let mut out = [PixelPos::default(); MAX_PIXELS];
+    let found = decode_positions(bytes, &mut out).map_err(|_| MapError::Invalid)?;
+    if found != usize::from(count) {
+        return Err(MapError::WrongCount);
+    }
+    Ok(out[..found].iter().copied().collect())
+}
+
+/// Return the saved positions. A missing or damaged map, or a map with another
+/// number of positions, gives the computed spiral.
+pub fn load_positions<K: KvStore>(store: &K, count: u16) -> Positions {
+    let mut buf = [0u8; MAP_MAX];
+    store
+        .get(MAP_KEY, &mut buf)
+        .and_then(|len| buf.get(..len))
+        .and_then(|bytes| parse_map(bytes, count).ok())
+        .unwrap_or_else(|| default_positions(count))
+}
+
+/// Check a map record, then save it. The store does not change when the check fails.
+pub fn save_map<K: KvStore>(
+    store: &mut K,
+    bytes: &[u8],
+    count: u16,
+) -> Result<Positions, MapError> {
+    let positions = parse_map(bytes, count)?;
+    store.set(MAP_KEY, bytes).map_err(MapError::Store)?;
+    Ok(positions)
+}
+
+/// Delete the saved map.
+pub fn clear_map<K: KvStore>(store: &mut K) -> Result<(), StoreError> {
+    store.remove(MAP_KEY)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::storage::{encode_positions, positions_len};
+    use crate::testing::FakeStore;
+    use std::vec::Vec;
+
+    fn record(count: usize) -> Vec<u8> {
+        let positions: Vec<PixelPos> = (0..count as i16)
+            .map(|i| PixelPos::new(i, -i, 2 * i))
+            .collect();
+        let mut buf = std::vec![0u8; positions_len(count)];
+        encode_positions(&positions, &mut buf).unwrap();
+        buf
+    }
+
+    fn store_with(bytes: &[u8]) -> FakeStore {
+        let mut store = FakeStore::default();
+        store.entries.insert(MAP_KEY.into(), bytes.to_vec());
+        store
+    }
+
+    #[test]
+    fn default_positions_have_one_position_for_each_pixel() {
+        assert_eq!(default_positions(500).len(), 500);
+        assert_eq!(default_positions(2).len(), 2);
+    }
+
+    #[test]
+    fn default_positions_for_a_bad_count_are_empty() {
+        assert!(default_positions(0).is_empty());
+        assert!(default_positions(1).is_empty());
+    }
+
+    #[test]
+    fn an_empty_store_gives_the_spiral() {
+        let positions = load_positions(&FakeStore::default(), 50);
+        assert_eq!(positions, default_positions(50));
+    }
+
+    #[test]
+    fn a_saved_map_is_loaded() {
+        let positions = load_positions(&store_with(&record(5)), 5);
+        assert_eq!(positions.len(), 5);
+        assert_eq!(positions[3], PixelPos::new(3, -3, 6));
+    }
+
+    #[test]
+    fn a_damaged_map_gives_the_spiral() {
+        let mut bytes = record(5);
+        bytes[4] ^= 1;
+        assert_eq!(load_positions(&store_with(&bytes), 5), default_positions(5));
+        assert_eq!(
+            load_positions(&store_with(&[1, 2, 3]), 5),
+            default_positions(5)
+        );
+    }
+
+    #[test]
+    fn a_map_with_another_count_gives_the_spiral() {
+        assert_eq!(
+            load_positions(&store_with(&record(5)), 6),
+            default_positions(6)
+        );
+    }
+
+    #[test]
+    fn a_map_that_is_too_long_for_the_buffer_gives_the_spiral() {
+        let long = std::vec![0u8; MAP_MAX + 1];
+        assert_eq!(load_positions(&store_with(&long), 5), default_positions(5));
+    }
+
+    #[test]
+    fn parse_map_errors() {
+        assert_eq!(parse_map(&record(5), 4), Err(MapError::WrongCount));
+        assert_eq!(parse_map(&[0; 10], 5), Err(MapError::Invalid));
+        let long = std::vec![0u8; MAP_MAX + 1];
+        assert_eq!(parse_map(&long, 5), Err(MapError::TooLong));
+    }
+
+    #[test]
+    fn the_largest_map_fits_in_4_kb() {
+        assert!(positions_len(500) <= MAP_MAX);
+        assert_eq!(parse_map(&record(500), 500).unwrap().len(), 500);
+    }
+
+    #[test]
+    fn save_map_stores_a_good_record() {
+        let mut store = FakeStore::default();
+        let bytes = record(4);
+        let positions = save_map(&mut store, &bytes, 4).unwrap();
+        assert_eq!(positions.len(), 4);
+        assert_eq!(store.entries[MAP_KEY], bytes);
+    }
+
+    #[test]
+    fn save_map_does_not_store_a_bad_record() {
+        let mut store = FakeStore::default();
+        let mut bytes = record(4);
+        bytes[3] ^= 1;
+        assert_eq!(save_map(&mut store, &bytes, 4), Err(MapError::Invalid));
+        assert_eq!(
+            save_map(&mut store, &record(4), 3),
+            Err(MapError::WrongCount)
+        );
+        assert!(store.entries.is_empty());
+    }
+
+    #[test]
+    fn save_map_returns_the_store_error() {
+        let mut store = FakeStore {
+            fail: true,
+            ..FakeStore::default()
+        };
+        assert_eq!(
+            save_map(&mut store, &record(4), 4),
+            Err(MapError::Store(StoreError::Io))
+        );
+    }
+
+    #[test]
+    fn clear_map_removes_the_record() {
+        let mut store = store_with(&record(4));
+        assert_eq!(clear_map(&mut store), Ok(()));
+        assert!(store.entries.is_empty());
+        assert_eq!(clear_map(&mut store), Ok(()));
+        store.fail = true;
+        assert_eq!(clear_map(&mut store), Err(StoreError::Io));
+    }
+}
