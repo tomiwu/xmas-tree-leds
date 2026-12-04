@@ -5,3 +5,6 @@ CONFIG_ESP_MAIN_TASK_STACK_SIZE=32768
 
 # One tick each millisecond.
 CONFIG_FREERTOS_HZ=1000
+
+# Phone browsers send long request headers. The default is 512 bytes.
+CONFIG_HTTPD_MAX_REQ_HDR_LEN=1024

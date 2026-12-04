@@ -1,5 +1,6 @@
 //! Firmware. It joins the home Wi-Fi or makes the hotspot. Keep this crate small: put logic in `tree-core`.
 
+mod http;
 mod nvs;
 mod pins;
 mod pixels;
@@ -57,13 +58,17 @@ fn main() -> Result<(), EspError> {
     let render_store = NvsStore::new(partition.clone())?;
     let engine = Arc::new(Mutex::new(Engine::new(pixels, render_store, &positions)));
     let clock = Instant::now();
-    spawn_render_task(engine, clock).expect("the render task starts");
+    spawn_render_task(Arc::clone(&engine), clock).expect("the render task starts");
 
     let driver = EspWifi::new(peripherals.modem, sysloop.clone(), Some(partition))?;
     let mut radio = EspWifiControl::new(BlockingWifi::wrap(driver, sysloop)?, hotspot_password);
 
     let now_ms = || clock.elapsed().as_millis() as u64;
     let mut manager = WifiManager::start(load_credentials(&store), now_ms(), &mut radio);
+    // Start the server after the network interfaces exist. Keep both values alive.
+    let _server = http::start_server(&engine)?;
+    let _mdns = http::start_mdns()?;
+    log::info!("http: server on port 80, mDNS name choinka.local");
     let mut state = manager.state();
     log::info!("wifi: {state:?}");
     loop {

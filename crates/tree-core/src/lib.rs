@@ -5,6 +5,7 @@
 #[cfg(any(test, feature = "std"))]
 extern crate std;
 
+pub mod api;
 pub mod color;
 pub mod command;
 pub mod config;

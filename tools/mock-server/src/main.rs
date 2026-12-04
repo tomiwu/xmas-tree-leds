@@ -3,18 +3,16 @@
 //! Usage: `cargo run -p mock-server -- [--bind 0.0.0.0:8080]`
 
 mod app;
-mod sink;
 
 use std::io::Read;
 use std::time::Instant;
 
 use app::{Answer, App};
 use tiny_http::{Header, Request, Response, Server};
+use tree_core::api::MAX_BODY;
 
 const DEFAULT_BIND: &str = "127.0.0.1:8080";
 const USAGE: &str = "usage: mock-server [--bind ADDRESS:PORT]";
-/// A command is one short line. The server reads at most this many bytes.
-const MAX_BODY: u64 = 1024;
 
 /// Read the `--bind` option. The default address is the local machine only.
 fn parse_bind(mut args: impl Iterator<Item = String>) -> Result<String, String> {
@@ -40,13 +38,17 @@ fn into_response(answer: Answer) -> Response<std::io::Cursor<Vec<u8>>> {
         .with_header(header("Cache-Control", "no-store"))
 }
 
-/// Read the request body as text. A body that is not text or that is longer
-/// than `MAX_BODY` gives `None`. The server does not cut a long command.
-fn read_body(request: &mut Request) -> Option<String> {
-    let mut body = String::new();
-    let mut reader = request.as_reader().take(MAX_BODY + 1);
-    let read = reader.read_to_string(&mut body).ok()?;
-    (read as u64 <= MAX_BODY).then_some(body)
+/// Read the request body. The handler rejects a body that is longer than
+/// `MAX_BODY`, thus the server reads one byte more and stops.
+fn read_body(request: &mut Request) -> Option<Vec<u8>> {
+    let mut body = Vec::new();
+    let limit = MAX_BODY as u64 + 1;
+    request
+        .as_reader()
+        .take(limit)
+        .read_to_end(&mut body)
+        .ok()?;
+    Some(body)
 }
 
 fn answer_request(mut request: Request, app: &mut App, started: Instant) {
@@ -181,11 +183,11 @@ mod tests {
         assert_eq!(request(addr, "GET", "/missing", "").0, 404);
 
         // The server does not cut a long command and run the first part.
-        let long = format!("effect solid{}extra", " ".repeat(MAX_BODY as usize));
+        let long = format!("effect solid{}extra", " ".repeat(MAX_BODY));
         let (status, body) = request(addr, "POST", "/api/cmd", &long);
         assert_eq!(status, 400);
         assert!(text(&body).contains("BadBody"));
-        let exact = format!("speed 30{}", " ".repeat(MAX_BODY as usize - 8));
+        let exact = format!("speed 30{}", " ".repeat(MAX_BODY - 8));
         assert!(text(&request(addr, "POST", "/api/cmd", &exact).1).contains(r#""speed":30"#));
         assert_eq!(
             request_bytes(addr, "POST", "/api/cmd", &[0xff, 0xfe]).0,

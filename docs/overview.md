@@ -37,3 +37,16 @@
 1. Change the Wi-Fi on the page (or join the hotspot).
 2. Change the pixel count and the colour order on the page.
 3. Map again (about 10 minutes). Or import a saved map file.
+
+## HTTP API
+
+The routes are in `tree_core::api`. The firmware (`EspHttpServer`) and `tools/mock-server` use the same code.
+
+| Method | Path | Answer |
+|--------|------|--------|
+| GET | `/`, `/app.css`, `/app.js` | The control page. The firmware sends gzip. |
+| GET | `/api/state` | The state and the effect list as JSON. |
+| POST | `/api/cmd` | Does the command in the body (at most 1024 bytes). The answer is the state. A bad command gives 400. |
+| GET | `/api/frame` | The colours: red, green and blue bytes for each pixel. |
+
+The ESP32 also answers to `choinka.local` (mDNS).
