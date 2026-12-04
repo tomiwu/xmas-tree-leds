@@ -18,6 +18,7 @@ pub mod net;
 pub mod order;
 pub mod ports;
 pub mod power;
+pub mod scan;
 pub mod spiral;
 pub mod storage;
 #[cfg(any(test, feature = "std"))]
@@ -43,6 +44,7 @@ pub use net::{
 pub use order::ColorOrder;
 pub use ports::{Clock, KvStore, PixelSink, StoreError, WireSink};
 pub use power::{SOFT_START_MS, effective_percent, estimate_ma, limit_power, soft_start_percent};
+pub use scan::{Scan, ScanPhase};
 pub use spiral::{MAX_LENGTH, MAX_TURNS, Positions, SpiralError, SpiralParams, spiral_positions};
 pub use storage::{
     CONFIG_LEN, StorageError, decode_config, decode_positions, encode_config, encode_positions,

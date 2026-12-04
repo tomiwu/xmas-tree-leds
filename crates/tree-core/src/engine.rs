@@ -10,6 +10,7 @@ use crate::frame::{Frame, FrameError, MAX_PIXELS, PixelPos};
 use crate::map::{MapError, clear_map, default_positions, load_positions, save_map};
 use crate::ports::{KvStore, PixelSink, StoreError};
 use crate::power::{effective_percent, limit_power};
+use crate::scan::{Scan, ScanPhase, fill_frame};
 use crate::storage::{CONFIG_LEN, decode_config, encode_config};
 
 /// The key of the saved `Config` in the `KvStore`.
@@ -40,6 +41,8 @@ pub struct Status {
     pub color_a: Rgb,
     pub color_b: Rgb,
     pub scanning: bool,
+    /// The phase of the scan. The pixel index is in `ScanPhase::Pixel`.
+    pub scan: ScanPhase,
 }
 
 fn on_off(flag: bool) -> &'static str {
@@ -67,7 +70,7 @@ impl fmt::Display for Status {
             self.speed,
             hex(self.color_a),
             hex(self.color_b),
-            on_off(self.scanning),
+            self.scan,
         )
     }
 }
@@ -114,7 +117,7 @@ pub struct Engine<S: PixelSink, K: KvStore> {
     on: bool,
     brightness: u8,
     speed: u8,
-    scanning: bool,
+    scan: Scan,
     now_ms: u64,
 }
 
@@ -135,7 +138,7 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
             on: true,
             brightness: 100,
             speed: DEFAULT_SPEED,
-            scanning: false,
+            scan: Scan::default(),
             now_ms: 0,
         };
         engine
@@ -228,7 +231,8 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
             speed: self.speed,
             color_a: self.params.color_a,
             color_b: self.params.color_b,
-            scanning: self.scanning,
+            scanning: self.scan.is_active(),
+            scan: self.scan.phase(),
         }
     }
 
@@ -254,6 +258,7 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
         if command == Command::Status {
             return Ok(Reply::Status(self.status()));
         }
+        self.scan.stop();
         self.apply(command)?;
         Ok(Reply::Done)
     }
@@ -279,10 +284,14 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
         match command {
             Command::On => self.on = true,
             Command::Off => self.on = false,
-            Command::ScanStart => self.scanning = true,
-            Command::ScanStop => self.scanning = false,
+            Command::ScanStart(slot_ms) => self.start_scan(slot_ms),
             _ => {}
         }
+    }
+
+    fn start_scan(&mut self, slot_ms: Option<u16>) {
+        self.scan
+            .start(self.now_ms, slot_ms, self.config.pixel_count);
     }
 
     /// Parse one line of text and do the command.
@@ -308,6 +317,27 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
     /// is the number of milliseconds since the boot. The soft start uses it.
     pub fn tick(&mut self, now_ms: u64) {
         self.now_ms = now_ms;
+        match self.scan.tick(now_ms) {
+            ScanPhase::Idle => self.render_effect(now_ms),
+            phase => self.render_scan(phase),
+        }
+        self.sink.write_frame(&self.frame);
+    }
+
+    /// Render a scan phase. A flash goes through the power limiter. The pixel
+    /// level of the scan is low, thus it does not.
+    fn render_scan(&mut self, phase: ScanPhase) {
+        fill_frame(&mut self.frame, phase);
+        if phase.is_flash() {
+            limit_power(
+                &mut self.frame,
+                MA_PER_CHANNEL_FULL,
+                self.config.current_limit_ma,
+            );
+        }
+    }
+
+    fn render_effect(&mut self, now_ms: u64) {
         if self.on {
             render(
                 &mut self.frame,
@@ -320,7 +350,6 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
         } else {
             self.frame.fill(Rgb::BLACK);
         }
-        self.sink.write_frame(&self.frame);
     }
 }
 
@@ -488,11 +517,112 @@ mod tests {
         };
         assert_eq!(
             std::format!("{status}"),
-            "power=on effect=breathe brightness=70 speed=40 a=ffffff b=00ff10 scan=on"
+            "power=on effect=breathe brightness=70 speed=40 a=ffffff b=00ff10 scan=lead_off"
         );
+        assert!(engine.status().scanning);
         engine.execute_line("scan stop").unwrap();
         engine.execute_line("off").unwrap();
         assert!(!engine.status().scanning && !engine.status().on);
+    }
+
+    fn scan_levels(engine: &Engine<FakeSink, FakeStore>) -> std::vec::Vec<u8> {
+        let frame = engine.sink().frames.last().unwrap();
+        frame.pixels().iter().map(|p| p.r).collect()
+    }
+
+    #[test]
+    fn a_scan_lights_each_pixel_in_order_and_ends_with_the_effect() {
+        let mut engine = engine();
+        engine.tick(T0);
+        engine.execute_line("scan start 100").unwrap();
+        let cases = [
+            (0, [0, 0, 0]),
+            (1000, [255, 255, 255]),
+            (1500, [51, 0, 0]),
+            (1600, [0, 51, 0]),
+            (1700, [0, 0, 51]),
+            (1800, [0, 0, 0]),
+            (2300, [255, 255, 255]),
+            (2800, [255, 255, 255]),
+        ];
+        for (ms, levels) in cases {
+            engine.tick(T0 + ms);
+            assert_eq!(scan_levels(&engine), levels, "{ms} ms after the start");
+        }
+        engine.tick(T0 + 2800);
+        assert!(!engine.status().scanning);
+        engine.tick(T0 + 2810);
+        assert_eq!(scan_levels(&engine), [255, 255, 255]);
+    }
+
+    #[test]
+    fn status_shows_the_scan_phase_and_the_pixel() {
+        let mut engine = engine();
+        engine.tick(T0);
+        engine.execute_line("scan start 100").unwrap();
+        engine.tick(T0 + 1600);
+        assert!(std::format!("{}", engine.status()).ends_with("scan=pixel:1"));
+        engine.execute_line("scan stop").unwrap();
+        assert!(std::format!("{}", engine.status()).ends_with("scan=off"));
+    }
+
+    #[test]
+    fn scan_stop_and_any_new_command_stop_the_scan_at_once() {
+        for line in ["scan stop", "off", "brightness 50", "effect breathe"] {
+            let mut engine = engine();
+            engine.tick(T0);
+            engine.execute_line("scan start").unwrap();
+            engine.tick(T0 + 1600);
+            engine.execute_line(line).unwrap();
+            assert!(!engine.status().scanning, "{line}");
+            engine.tick(T0 + 1610);
+            assert_ne!(scan_levels(&engine), [51, 0, 0], "{line}");
+        }
+    }
+
+    #[test]
+    fn status_and_a_wrong_command_keep_or_stop_the_scan_as_expected() {
+        let mut engine = engine();
+        engine.execute_line("scan start").unwrap();
+        engine.execute_line("status").unwrap();
+        assert!(engine.status().scanning);
+        engine.execute_line("scan start 50").unwrap();
+        assert!(engine.status().scanning);
+    }
+
+    #[test]
+    fn the_scan_ignores_the_power_limiter_for_the_pixel_level_only() {
+        let mut engine = engine_with(Config {
+            current_limit_ma: 20,
+            ..Config::default()
+        });
+        engine.execute_line("brightness 10").unwrap();
+        engine.execute_line("off").unwrap();
+        engine.tick(T0);
+        engine.execute_line("scan start 100").unwrap();
+        engine.tick(T0 + 1000);
+        assert_eq!(scan_levels(&engine), [28, 28, 28]);
+        engine.tick(T0 + 1500);
+        assert_eq!(scan_levels(&engine), [51, 0, 0]);
+    }
+
+    #[test]
+    fn the_scan_stops_after_ten_minutes() {
+        let mut engine = engine();
+        engine
+            .set_config(Config {
+                pixel_count: 500,
+                ..Config::default()
+            })
+            .unwrap();
+        engine.tick(T0);
+        engine.execute_line("scan start 2000").unwrap();
+        engine.tick(T0 + 1);
+        assert!(engine.status().scanning);
+        engine.tick(T0 + 599_999);
+        assert!(engine.status().scanning);
+        engine.tick(T0 + 600_000);
+        assert!(!engine.status().scanning);
     }
 
     #[test]
