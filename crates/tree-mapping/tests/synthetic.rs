@@ -2,6 +2,7 @@
 
 use tree_core::frame::PixelPos;
 use tree_core::spiral::{SpiralParams, spiral_positions};
+use tree_core::vec3::Vec3;
 use tree_mapping::{Blob, MapError, Mapping, Scene, View, map_views};
 
 const HEIGHT: f32 = 3500.0;
@@ -53,13 +54,18 @@ fn scene() -> Scene {
 }
 
 /// Project a point with a level pinhole camera that looks at the tree axis.
+/// The camera stands at `DISTANCE * (cos, sin)`. It looks to the origin.
+/// The image right side is `forward x up`.
 fn project(p: &PixelPos, angle_deg: f32, rng: &mut Rng) -> Blob {
     let (sin, cos) = angle_deg.to_radians().sin_cos();
-    let (x, y, z) = (p.x as f32, p.y as f32, p.z as f32);
-    let depth = DISTANCE - (-x * cos - y * sin);
-    let lateral = -x * sin + y * cos;
+    let camera = Vec3::new(DISTANCE * cos, DISTANCE * sin, HEIGHT / 2.0);
+    let forward = Vec3::new(-cos, -sin, 0.0);
+    let right = Vec3::new(forward.y, -forward.x, 0.0);
+    let rel = p.to_vec3() - camera;
+    let depth = rel.dot(forward);
+    let lateral = rel.dot(right);
     let u = WIDTH_PX as f32 / 2.0 + AXIS_SHIFT_PX + FOCAL_PX * lateral / depth;
-    let v = HEIGHT_PX as f32 / 2.0 - FOCAL_PX * (z - HEIGHT / 2.0) / depth;
+    let v = HEIGHT_PX as f32 / 2.0 - FOCAL_PX * rel.z / depth;
     Blob {
         u: u + NOISE_PX * rng.gauss(),
         v: v + NOISE_PX * rng.gauss(),
@@ -198,4 +204,32 @@ fn views_on_one_line_find_nothing() {
         map_views(&scene(), &views).unwrap_err(),
         MapError::NothingSeen
     );
+}
+
+#[test]
+fn a_wrong_blob_at_the_image_edge_does_not_change_the_scale() {
+    let truth = truth();
+    let mut rng = Rng(4);
+    let mut a = blobs(&truth, 0.0, 0.0, &mut rng);
+    let b = blobs(&truth, 90.0, 0.0, &mut rng);
+    a[250] = Some(Blob {
+        u: 5.0,
+        v: 5.0,
+        score: SCORE,
+    });
+    let views = [
+        View {
+            angle_deg: 0.0,
+            blobs: &a,
+        },
+        View {
+            angle_deg: 90.0,
+            blobs: &b,
+        },
+    ];
+    let mapping = map_views(&scene(), &views).unwrap();
+    let (mean, p95) = stats(errors(&truth, &mapping.positions));
+    assert!(mean <= 100.0, "mean {mean}");
+    assert!(p95 <= 300.0, "p95 {p95}");
+    assert_eq!(mapping.report.filled, 1);
 }

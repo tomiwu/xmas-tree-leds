@@ -9,12 +9,15 @@
 //! Method: each view gives a lateral value and a height for each pixel. The scale
 //! comes from the tree height. The first pass is orthographic (all depths equal D).
 //! The next passes correct the depth of each pixel with the position from the
-//! last pass. The lateral values of all views give X and Y by weighted least squares.
+//! last pass. Before each next pass, the wire check removes wrong points. Their
+//! blobs then do not change the scale and the axis of a view.
+//! The lateral values of all views give X and Y by weighted least squares.
 //! The heights give Z by a weighted mean.
 
 use tree_core::vec3::Vec3;
 
 use crate::blob::{Blob, MIN_SCORE};
+use crate::fill::remove_wrong;
 use crate::map::{Scene, View};
 
 /// The number of passes. The first pass is orthographic.
@@ -62,7 +65,7 @@ fn inside(scene: &Scene, blob: &Blob) -> bool {
 
 fn usable(scene: &Scene, blob: &Option<Blob>) -> Option<Obs> {
     let b = (*blob)?;
-    (b.score >= MIN_SCORE && inside(scene, &b)).then_some(Obs {
+    (b.score >= MIN_SCORE && b.score.is_finite() && inside(scene, &b)).then_some(Obs {
         u: b.u,
         v: b.v,
         w: b.score,
@@ -177,8 +180,10 @@ fn run_pass(
         .collect()
 }
 
+/// The distance from the camera to the point along the view axis. The camera
+/// stands at `D * (cos, sin)`, so a point on the camera side is nearer.
 fn depth_of(scene: &Scene, dir: &Dir, p: &Vec3) -> f32 {
-    (scene.camera_distance_mm + p.x * dir.cos + p.y * dir.sin).max(MIN_DEPTH)
+    (scene.camera_distance_mm - (p.x * dir.cos + p.y * dir.sin)).max(MIN_DEPTH)
 }
 
 fn update_depths(scene: &Scene, dirs: &[Dir], points: &[Option<Vec3>], depths: &mut [Vec<f32>]) {
@@ -191,8 +196,8 @@ fn update_depths(scene: &Scene, dirs: &[Dir], points: &[Option<Vec3>], depths: &
     }
 }
 
-/// Remove the blobs of pixels without a point. Their depth is unknown, so they
-/// must not influence the scale of a view.
+/// Remove the blobs of pixels without a point. Their depth is unknown or their
+/// blob is wrong, so they must not change the scale of a view.
 fn mask_unsolved(obs: &mut [Vec<Option<Obs>>], points: &[Option<Vec3>]) {
     for view in obs.iter_mut() {
         for (o, p) in view.iter_mut().zip(points) {
@@ -220,6 +225,7 @@ pub fn combine_views(scene: &Scene, views: &[View]) -> Vec<Option<Vec3>> {
     let mut depths = vec![vec![scene.camera_distance_mm; obs[0].len()]; views.len()];
     let mut points = run_pass(scene, &dirs, &obs, &depths);
     for _ in 1..PASSES {
+        remove_wrong(&mut points);
         update_depths(scene, &dirs, &points, &mut depths);
         mask_unsolved(&mut obs, &points);
         points = run_pass(scene, &dirs, &obs, &depths);
@@ -249,6 +255,8 @@ mod tests {
         let s = scene();
         assert!(usable(&s, &None).is_none());
         assert!(usable(&s, &blob(10.0, 10.0, MIN_SCORE - 1.0)).is_none());
+        assert!(usable(&s, &blob(10.0, 10.0, f32::INFINITY)).is_none());
+        assert!(usable(&s, &blob(f32::NAN, 10.0, 20.0)).is_none());
         assert!(usable(&s, &blob(-1.0, 10.0, 20.0)).is_none());
         assert!(usable(&s, &blob(100.0, 10.0, 20.0)).is_none());
         assert!(usable(&s, &blob(10.0, -1.0, 20.0)).is_none());
@@ -323,14 +331,12 @@ mod tests {
     }
 
     #[test]
-    fn depth_grows_when_the_point_is_far_from_the_camera() {
+    fn depth_shrinks_when_the_point_is_near_the_camera() {
         let s = scene();
         let on_x = Dir { sin: 0.0, cos: 1.0 };
-        assert_eq!(depth_of(&s, &on_x, &Vec3::new(100.0, 0.0, 0.0)), 5100.0);
-        assert_eq!(
-            depth_of(&s, &on_x, &Vec3::new(-9000.0, 0.0, 0.0)),
-            MIN_DEPTH
-        );
+        assert_eq!(depth_of(&s, &on_x, &Vec3::new(100.0, 0.0, 0.0)), 4900.0);
+        assert_eq!(depth_of(&s, &on_x, &Vec3::new(-100.0, 0.0, 0.0)), 5100.0);
+        assert_eq!(depth_of(&s, &on_x, &Vec3::new(9000.0, 0.0, 0.0)), MIN_DEPTH);
     }
 
     #[test]
@@ -352,6 +358,6 @@ mod tests {
         let points = [Some(Vec3::new(50.0, 0.0, 0.0)), None];
         let mut depths = vec![vec![5000.0, 5000.0]];
         update_depths(&s, &dirs, &points, &mut depths);
-        assert_eq!(depths[0], vec![5050.0, 5000.0]);
+        assert_eq!(depths[0], vec![4950.0, 5000.0]);
     }
 }

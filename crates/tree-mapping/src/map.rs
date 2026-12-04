@@ -30,7 +30,8 @@ pub struct Scene {
     pub width: u32,
     /// The height of the image in pixels.
     pub height: u32,
-    /// The height of the tree. The first pixel is at Z = 0 and the last pixel is at the top.
+    /// The height of the tree. In each view, the lowest seen pixel is at Z = 0
+    /// and the highest seen pixel is at this height.
     pub tree_height_mm: f32,
     /// The distance from the camera to the tree axis.
     pub camera_distance_mm: f32,
@@ -43,6 +44,8 @@ pub enum MapError {
     ViewCount,
     /// The views have different numbers of pixels, or fewer than 2 pixels.
     PixelCount,
+    /// A view angle is not a finite number.
+    BadAngle,
     /// An image side is 0, or a length is not a positive number.
     BadScene,
     /// No pixel was seen in two views that look in different directions.
@@ -82,6 +85,13 @@ fn validate_views(views: &[View]) -> Result<(), MapError> {
     Ok(())
 }
 
+fn validate_angles(views: &[View]) -> Result<(), MapError> {
+    if views.iter().any(|v| !v.angle_deg.is_finite()) {
+        return Err(MapError::BadAngle);
+    }
+    Ok(())
+}
+
 fn validate_scene(scene: &Scene) -> Result<(), MapError> {
     let sizes = scene.width > 0 && scene.height > 0;
     if !sizes || !is_length(scene.tree_height_mm) || !is_length(scene.camera_distance_mm) {
@@ -100,6 +110,7 @@ fn to_pixel_pos(p: &Vec3) -> PixelPos {
 /// that the wire check removes, gets a position from the gap fill.
 pub fn map_views(scene: &Scene, views: &[View]) -> Result<Mapping, MapError> {
     validate_views(views)?;
+    validate_angles(views)?;
     validate_scene(scene)?;
     let mut points = combine_views(scene, views);
     remove_wrong(&mut points);
@@ -157,6 +168,15 @@ mod tests {
             map_views(&scene(), &views).unwrap_err(),
             MapError::PixelCount
         );
+    }
+
+    #[test]
+    fn rejects_an_angle_that_is_not_a_number() {
+        let blobs = [None, None];
+        for bad in [f32::NAN, f32::INFINITY] {
+            let views = [view(0.0, &blobs), view(bad, &blobs)];
+            assert_eq!(map_views(&scene(), &views).unwrap_err(), MapError::BadAngle);
+        }
     }
 
     #[test]
