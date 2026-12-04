@@ -17,3 +17,7 @@ CONFIG_HTTPD_MAX_REQ_HDR_LEN=1024
 CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
 CONFIG_PARTITION_TABLE_CUSTOM=y
 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="../../../../../../../partitions.csv"
+
+# A new firmware after an OTA update starts as "pending". It must mark itself
+# valid within 60 s (`tree_core::ota`). A reset before that rolls back to the old slot.
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y

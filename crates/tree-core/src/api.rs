@@ -15,6 +15,7 @@
 //! | GET | `/api/map` | The pixel positions as a binary record (see `storage`). |
 //! | POST | `/api/map` | Save the binary record in the body. The CRC is checked first. |
 //! | DELETE | `/api/map` | Delete the saved map. The tree uses the computed spiral. |
+//! | POST | `/api/ota` | The firmware does not take this route in `handle`: it streams the body (see `ota`). The answer here is 501. |
 
 use core::fmt::{self, Write};
 
@@ -22,8 +23,12 @@ use crate::command::ParseError;
 use crate::effect::EFFECTS;
 use crate::engine::{Engine, Reply, Status, hex};
 use crate::map::{MAP_MAX, MapError};
+use crate::ota::OtaError;
 use crate::ports::{KvStore, PixelSink};
 use crate::storage::{StorageError, encode_positions};
+
+/// The path of the firmware update. The host program streams this body to `ota::receive`.
+pub const OTA_PATH: &str = "/api/ota";
 
 /// The longest command body in bytes. A command is one short line.
 pub const MAX_BODY: usize = 1024;
@@ -176,6 +181,18 @@ impl<'a> Response<'a> {
         }
     }
 
+    /// The answer for a firmware update: `Ok` means that the firmware restarts soon.
+    pub fn ota(result: Result<(), OtaError>) -> Self {
+        match result {
+            Ok(()) => Self::bytes(200, JSON, br#"{"ok":true,"restart":true}"#),
+            Err(error) => Self::bytes(error.status(), JSON, error.json()),
+        }
+    }
+
+    fn not_supported() -> Self {
+        Self::bytes(501, JSON, br#"{"error":"NotSupported"}"#)
+    }
+
     /// The answer for a body that is too long or that is not UTF-8 text.
     pub fn bad_body() -> Self {
         Self::bytes(400, JSON, br#"{"error":"BadBody"}"#)
@@ -316,6 +333,15 @@ fn map_api<'a, S: PixelSink, K: KvStore>(
     }
 }
 
+/// The answer for a route that `api` does not know. The firmware update has its own
+/// route: the firmware streams its body before `handle` runs.
+fn other(method: Method, path: &str) -> Response<'static> {
+    if method == Method::Post && path == OTA_PATH {
+        return Response::not_supported();
+    }
+    Response::not_found()
+}
+
 fn api<'a, S: PixelSink, K: KvStore>(
     engine: &mut Engine<S, K>,
     request: &Request<'_>,
@@ -327,7 +353,7 @@ fn api<'a, S: PixelSink, K: KvStore>(
         (Method::Post, "/api/cmd") => command(engine, request.body, out),
         (Method::Get, "/api/frame") => frame(engine, out),
         (_, "/api/map") => map_api(engine, request, out),
-        _ => Response::not_found(),
+        _ => other(request.method, path),
     }
 }
 
@@ -627,6 +653,26 @@ mod tests {
         engine.set_config(config).unwrap();
         engine.clear_map().unwrap();
         assert_eq!(map_call(&mut engine, Method::Get, b"").0, 500);
+    }
+
+    #[test]
+    fn ota_in_the_handler_is_not_supported() {
+        let (status, _, body) = call(&mut engine(), Method::Post, "/api/ota", b"x");
+        assert_eq!(
+            (status, text(body).as_str()),
+            (501, r#"{"error":"NotSupported"}"#)
+        );
+        assert_eq!(get(&mut engine(), "/api/ota").0, 404);
+    }
+
+    #[test]
+    fn ota_answers() {
+        let ok = Response::ota(Ok(()));
+        assert_eq!((ok.status, ok.content_type), (200, JSON));
+        assert_eq!(ok.body, Body::Bytes(br#"{"ok":true,"restart":true}"#));
+        let error = Response::ota(Err(OtaError::TooLarge));
+        assert_eq!((error.status, error.content_type), (413, JSON));
+        assert_eq!(error.body, Body::Bytes(br#"{"error":"TooLarge"}"#));
     }
 
     #[test]

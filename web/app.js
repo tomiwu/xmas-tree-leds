@@ -153,6 +153,39 @@ function clearPassword() {
 
 function noop() {}
 
+const OTA_RESTART_MS = 15000;
+const OTA_POLL_MS = 2000;
+
+/** Send the firmware file. The tree restarts after an answer with status 200. */
+async function sendFirmware(file) {
+  const reply = await fetch("/api/ota", { method: "POST", body: file });
+  const data = await reply.json();
+  if (!reply.ok) {
+    throw new Error(data.error || "error " + reply.status);
+  }
+}
+
+/** Wait for the tree to answer again. Then load the page of the new firmware. */
+function waitForTree() {
+  setTimeout(function poll() {
+    fetch("/api/state").then(() => location.reload()).catch(() => setTimeout(poll, OTA_POLL_MS));
+  }, OTA_RESTART_MS);
+}
+
+function onFirmware(event) {
+  event.preventDefault();
+  const file = $("ota-file").files[0];
+  $("ota-out").textContent = "Sending " + file.name + ". Do not close the page.";
+  sendFirmware(file)
+    .then(() => {
+      $("ota-out").textContent = "Done. The tree restarts.";
+      waitForTree();
+    })
+    .catch((error) => {
+      $("ota-out").textContent = "Update failed: " + error.message;
+    });
+}
+
 function bind() {
   $("power").addEventListener("click", onPower);
   $("effects").addEventListener("click", onEffect);
@@ -165,6 +198,7 @@ function bind() {
   $("wifi-form").addEventListener("submit", onSubmit(wifiLine, clearPassword));
   $("pixels-form").addEventListener("submit", onSubmit(() => "pixels " + $("pixel-count").value, noop));
   $("order-form").addEventListener("submit", onSubmit(() => "order " + $("order").value, noop));
+  $("ota-form").addEventListener("submit", onFirmware);
 }
 
 function start() {

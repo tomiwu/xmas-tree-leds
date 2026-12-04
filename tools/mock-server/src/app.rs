@@ -274,9 +274,19 @@ mod tests {
             "password",
             "pixel-count",
             "order",
+            "ota-file",
         ] {
             assert!(text(&page).contains(&format!(r#"id="{id}""#)), "{id}");
         }
+    }
+
+    #[test]
+    fn page_posts_the_firmware_to_the_ota_route() {
+        let app_js = get(&mut App::new(), "/app.js");
+        assert!(text(&app_js).contains("/api/ota"));
+        let answer = post(&mut App::new(), "/api/ota", "firmware");
+        assert_eq!(answer.status, 501);
+        assert_eq!(text(&answer), r#"{"error":"NotSupported"}"#);
     }
 
     #[test]

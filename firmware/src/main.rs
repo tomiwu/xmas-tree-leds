@@ -2,6 +2,7 @@
 
 mod http;
 mod nvs;
+mod ota;
 mod pins;
 mod pixels;
 mod wifi;
@@ -13,9 +14,12 @@ use esp_idf_svc::eventloop::EspSystemEventLoop;
 use esp_idf_svc::hal::peripherals::Peripherals;
 use esp_idf_svc::log::EspLogger;
 use esp_idf_svc::nvs::EspDefaultNvsPartition;
+use esp_idf_svc::ota::EspOta;
 use esp_idf_svc::sys::EspError;
 use esp_idf_svc::wifi::{BlockingWifi, EspWifi};
-use tree_core::{Engine, WifiManager, load_credentials, load_hotspot_password};
+use tree_core::{
+    Engine, Validation, WifiManager, is_healthy, load_credentials, load_hotspot_password,
+};
 
 use crate::nvs::NvsStore;
 use crate::pixels::{RmtPixels, spawn_render_task};
@@ -29,6 +33,9 @@ const CHIP: &str = if cfg!(feature = "esp32s3") {
 
 /// The time between two checks of the Wi-Fi state.
 const WIFI_TICK: Duration = Duration::from_millis(500);
+
+/// The time between the end of an update and the restart. The page gets its answer first.
+const RESTART_DELAY: Duration = Duration::from_millis(1000);
 
 fn main() -> Result<(), EspError> {
     esp_idf_svc::sys::link_patches();
@@ -54,8 +61,10 @@ fn main() -> Result<(), EspError> {
 
     let now_ms = || clock.elapsed().as_millis() as u64;
     let mut manager = WifiManager::start(load_credentials(&store), now_ms(), &mut radio);
+    let ota = Arc::new(Mutex::new(EspOta::new()?));
+    let mut validation = Validation::new(ota::is_pending(&ota), now_ms());
     // Start the server after the network interfaces exist. Keep both values alive.
-    let _server = http::start_server(&engine)?;
+    let _server = http::start_server(&engine, &ota)?;
     let _mdns = http::start_mdns()?;
     log::info!("http: server on port 80, mDNS name choinka.local");
     let mut state = manager.state();
@@ -63,6 +72,13 @@ fn main() -> Result<(), EspError> {
     loop {
         std::thread::sleep(WIFI_TICK);
         manager.tick(now_ms(), &mut radio);
+        let healthy = is_healthy(manager.state());
+        ota::apply(&ota, validation.tick(now_ms(), healthy));
+        if ota::restart_requested() {
+            log::info!("ota: restart with the new firmware");
+            std::thread::sleep(RESTART_DELAY);
+            esp_idf_svc::hal::reset::restart();
+        }
         if manager.state() != state {
             state = manager.state();
             log::info!("wifi: {state:?}");

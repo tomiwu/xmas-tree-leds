@@ -57,8 +57,9 @@ scripts/wasm-size.sh
 echo "==> 7/8 page size"
 scripts/web-size.sh
 
-echo "==> 8/8 links"
+echo "==> 8/8 links and scripts"
 scripts/check-links.test.sh
 scripts/check-links.sh
+scripts/check-image-size.test.sh
 
 echo "All checks passed."

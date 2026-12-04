@@ -51,5 +51,12 @@ The routes are in `tree_core::api`. The firmware (`EspHttpServer`) and `tools/mo
 | GET | `/api/map` | The pixel positions as a binary record with a CRC. |
 | POST | `/api/map` | Save a map record (4 KB at most). The firmware checks the CRC first. |
 | DELETE | `/api/map` | Delete the saved map. The tree uses the computed spiral. |
+| POST | `/api/ota` | The firmware file (an app image for the same chip). The firmware streams it to the other slot. The answer is 200 and the tree restarts. |
 
 The ESP32 also answers to `choinka.local` (mDNS).
+
+## OTA update
+
+The 4 MB flash has two app slots of 1.7 MB each (`firmware/partitions.csv`). The page sends the new firmware file to `POST /api/ota`. The firmware writes it to the slot that does not run. It checks the image header (magic byte and chip ID) and the image at the end. Then it restarts.
+
+The new firmware must mark itself valid within 60 s. It does this when the network is up (`tree_core::ota::Validation`). If it does not, or if it resets before, the bootloader goes back to the old slot. CI fails when an image is larger than 1.6 MB.
