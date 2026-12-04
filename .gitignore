@@ -9,3 +9,6 @@ firmware/.embuild
 .sandcastle/logs
 dist
 pkg
+qr-hotspot.svg
+qr-page.svg
+qr-sheet.html
