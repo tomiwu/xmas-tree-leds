@@ -21,6 +21,7 @@ pub mod storage;
 #[cfg(any(test, feature = "std"))]
 pub mod testing;
 pub mod vec3;
+pub mod wire;
 
 pub use color::{Hsv, Rgb, hsv_to_rgb, rgb_to_hsv};
 pub use command::{Command, ParseError, Slot, parse};
@@ -35,7 +36,7 @@ pub use net::{
     WifiState, load_credentials, load_hotspot_password, save_credentials, save_hotspot_password,
 };
 pub use order::ColorOrder;
-pub use ports::{Clock, KvStore, PixelSink, StoreError};
+pub use ports::{Clock, KvStore, PixelSink, StoreError, WireSink};
 pub use power::{SOFT_START_MS, effective_percent, estimate_ma, limit_power, soft_start_percent};
 pub use spiral::{MAX_LENGTH, MAX_TURNS, Positions, SpiralError, SpiralParams, spiral_positions};
 pub use storage::{
@@ -43,3 +44,7 @@ pub use storage::{
     positions_len,
 };
 pub use vec3::Vec3;
+pub use wire::{
+    FRAME_PERIOD_MS, MAX_PULSE_TICKS, RESET_US, RMT_TICK_HZ, encode_bit, frame_airtime_us,
+    frame_period_ms, render_step, reset_ticks,
+};

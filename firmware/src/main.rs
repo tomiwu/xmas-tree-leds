@@ -1,8 +1,11 @@
 //! Firmware. It joins the home Wi-Fi or makes the hotspot. Keep this crate small: put logic in `tree-core`.
 
 mod nvs;
+mod pins;
+mod pixels;
 mod wifi;
 
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use esp_idf_svc::eventloop::EspSystemEventLoop;
@@ -11,15 +14,27 @@ use esp_idf_svc::log::EspLogger;
 use esp_idf_svc::nvs::EspDefaultNvsPartition;
 use esp_idf_svc::sys::EspError;
 use esp_idf_svc::wifi::{BlockingWifi, EspWifi};
-use tree_core::{WifiManager, load_credentials, load_hotspot_password};
+use tree_core::{
+    Engine, SpiralParams, WifiManager, load_credentials, load_hotspot_password, spiral_positions,
+};
 
 use crate::nvs::NvsStore;
+use crate::pixels::{RmtPixels, spawn_render_task};
 use crate::wifi::{DEFAULT_HOTSPOT_PASSWORD, EspWifiControl};
 
 const CHIP: &str = if cfg!(feature = "esp32s3") {
     "esp32s3"
 } else {
     "esp32"
+};
+
+/// The tree shape for the computed positions until the mapping scan runs (PRD D6).
+const DEFAULT_TREE: SpiralParams = SpiralParams {
+    count: 500,
+    height: 3000.0,
+    base_diameter: 1000.0,
+    top_diameter: 0.0,
+    turn_spacing: 250.0,
 };
 
 /// The time between two checks of the Wi-Fi state.
@@ -36,10 +51,17 @@ fn main() -> Result<(), EspError> {
     let store = NvsStore::new(partition.clone())?;
     let hotspot_password = load_hotspot_password(&store, DEFAULT_HOTSPOT_PASSWORD)
         .expect("build.rs checks the default hotspot password");
+    let pixels = RmtPixels::new(peripherals.rmt.channel0, pins::data_pin(peripherals.pins))?;
+    log::info!("pixels: data on GPIO {}", pins::DATA_GPIO);
+    let positions = spiral_positions(&DEFAULT_TREE).expect("the default tree is valid");
+    let render_store = NvsStore::new(partition.clone())?;
+    let engine = Arc::new(Mutex::new(Engine::new(pixels, render_store, &positions)));
+    let clock = Instant::now();
+    spawn_render_task(engine, clock).expect("the render task starts");
+
     let driver = EspWifi::new(peripherals.modem, sysloop.clone(), Some(partition))?;
     let mut radio = EspWifiControl::new(BlockingWifi::wrap(driver, sysloop)?, hotspot_password);
 
-    let clock = Instant::now();
     let now_ms = || clock.elapsed().as_millis() as u64;
     let mut manager = WifiManager::start(load_credentials(&store), now_ms(), &mut radio);
     let mut state = manager.state();

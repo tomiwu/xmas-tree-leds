@@ -166,6 +166,11 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
         &self.sink
     }
 
+    /// Return the sink for writing. The render task sets the wire settings with it.
+    pub fn sink_mut(&mut self) -> &mut S {
+        &mut self.sink
+    }
+
     /// Return the state for the `status` command.
     pub fn status(&self) -> Status {
         Status {

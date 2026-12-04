@@ -5,14 +5,24 @@ use std::collections::HashMap;
 use std::string::String;
 use std::vec::Vec;
 
+use crate::config::DataSpeed;
 use crate::frame::Frame;
 use crate::net::{Credentials, WifiControl};
-use crate::ports::{Clock, KvStore, PixelSink, StoreError};
+use crate::order::ColorOrder;
+use crate::ports::{Clock, KvStore, PixelSink, StoreError, WireSink};
 
 /// A pixel sink that records all frames.
 #[derive(Debug, Default)]
 pub struct FakeSink {
     pub frames: Vec<Frame>,
+    /// The last wire settings from `set_wire`.
+    pub wire: Option<(ColorOrder, DataSpeed)>,
+}
+
+impl WireSink for FakeSink {
+    fn set_wire(&mut self, order: ColorOrder, speed: DataSpeed) {
+        self.wire = Some((order, speed));
+    }
 }
 
 impl PixelSink for FakeSink {

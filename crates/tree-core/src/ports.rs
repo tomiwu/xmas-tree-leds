@@ -1,7 +1,9 @@
 //! Ports: traits that hide the hardware. The firmware has the real parts.
 //! Tests have fakes (see the `testing` module).
 
+use crate::config::DataSpeed;
 use crate::frame::Frame;
+use crate::order::ColorOrder;
 
 /// An error from a `KvStore`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -16,6 +18,13 @@ pub enum StoreError {
 pub trait PixelSink {
     /// Send one frame to the pixels.
     fn write_frame(&mut self, frame: &Frame);
+}
+
+/// A pixel output with wire settings. The render task sets them from the
+/// `Config` before each frame.
+pub trait WireSink: PixelSink {
+    /// Use this colour order and data speed for the next frames.
+    fn set_wire(&mut self, order: ColorOrder, speed: DataSpeed);
 }
 
 /// A key-value store. The firmware keeps the values in NVS flash.
