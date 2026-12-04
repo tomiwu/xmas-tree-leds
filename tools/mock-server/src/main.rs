@@ -158,6 +158,12 @@ mod tests {
         let (status, body) = request(addr, "GET", "/", "");
         assert_eq!(status, 200);
         assert!(text(&body).contains("<html"));
+        let (status, body) = request(addr, "GET", "/app.css", "");
+        assert_eq!(status, 200);
+        assert!(text(&body).contains(":root"));
+        let (status, body) = request(addr, "GET", "/app.js", "");
+        assert_eq!(status, 200);
+        assert!(text(&body).contains("/api/cmd"));
         let (status, body) = request(addr, "GET", "/phone-test", "");
         assert_eq!(status, 200);
         assert!(text(&body).contains("getUserMedia"));
@@ -203,5 +209,34 @@ mod tests {
             tries += 1;
         }
         assert_eq!(request(addr, "GET", "/api/state", "").0, 200);
+    }
+
+    /// Issue 9: the page loads its script, and the script makes one button
+    /// for each name in the `effects` list of `/api/state`.
+    #[test]
+    fn page_gets_all_effects_from_the_state() {
+        let server = Arc::new(start("127.0.0.1:0").unwrap());
+        let addr = server.server_addr().to_ip().unwrap();
+        let worker = Arc::clone(&server);
+        let handle = thread::spawn(move || serve(&worker, &mut App::new()));
+
+        let page = text(&request(addr, "GET", "/", "").1);
+        assert!(page.contains(r#"<script src="/app.js">"#));
+        assert!(page.contains(r#"id="effects""#));
+        let script = text(&request(addr, "GET", "/app.js", "").1);
+        for word in [r#"fetch("/api/state")"#, "state.effects.map(", "effect "] {
+            assert!(script.contains(word), "{word}");
+        }
+        let state = text(&request(addr, "GET", "/api/state", "").1);
+        for effect in tree_core::EFFECTS.iter() {
+            assert!(
+                state.contains(&format!("\"{}\"", effect.name)),
+                "{}",
+                effect.name
+            );
+        }
+
+        server.unblock();
+        handle.join().unwrap();
     }
 }

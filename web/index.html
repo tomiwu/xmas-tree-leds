@@ -4,9 +4,70 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Choinka</title>
+<link rel="stylesheet" href="/app.css">
 </head>
 <body>
-<h1>Choinka</h1>
-<p>The control page is not ready yet.</p>
+<header>
+  <h1>Choinka</h1>
+  <p id="status" class="status" aria-live="polite">Connecting...</p>
+</header>
+
+<main>
+  <section>
+    <button id="power" type="button" class="big">...</button>
+  </section>
+
+  <section>
+    <h2>Effect</h2>
+    <div id="effects" class="grid"></div>
+  </section>
+
+  <section>
+    <h2>Brightness <output id="brightness-out"></output></h2>
+    <input id="brightness" type="range" min="0" max="100" step="1">
+    <h2>Speed <output id="speed-out"></output></h2>
+    <input id="speed" type="range" min="0" max="100" step="1">
+  </section>
+
+  <section>
+    <h2>Colours</h2>
+    <div class="row">
+      <label class="swatch">Colour A <input id="color-a" type="color"></label>
+      <label class="swatch">Colour B <input id="color-b" type="color"></label>
+    </div>
+  </section>
+
+  <section>
+    <details>
+      <summary>Settings</summary>
+
+      <form id="wifi-form" autocomplete="off">
+        <h2>Wi-Fi</h2>
+        <label>Name <input id="ssid" type="text" maxlength="32" required></label>
+        <label>Password <input id="password" type="password" minlength="8" maxlength="63" autocomplete="new-password"></label>
+        <button type="submit">Save Wi-Fi</button>
+      </form>
+
+      <form id="pixels-form">
+        <h2>Pixels</h2>
+        <label>Count <input id="pixel-count" type="number" min="1" max="1024" inputmode="numeric" required></label>
+        <button type="submit">Save count</button>
+      </form>
+
+      <form id="order-form">
+        <h2>Colour order</h2>
+        <label>Order
+          <select id="order">
+            <option>rgb</option><option>rbg</option><option>grb</option>
+            <option>gbr</option><option>brg</option><option>bgr</option>
+          </select>
+        </label>
+        <button type="submit">Save order</button>
+      </form>
+    </details>
+  </section>
+</main>
+
+<script src="/app.js"></script>
 </body>
 </html>

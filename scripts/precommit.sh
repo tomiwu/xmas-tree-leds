@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run the six checks from CLAUDE.md. Stop at the first error.
+# Run the checks from CLAUDE.md and the page size check. Stop at the first error.
 # Do not skip a step when a tool is missing: stop and name the tool.
 set -euo pipefail
 
@@ -33,25 +33,28 @@ if ! rustup target list --installed 2>/dev/null | grep -qx wasm32-unknown-unknow
     exit 1
 fi
 
-echo "==> 1/6 fmt"
+echo "==> 1/7 fmt"
 cargo fmt --all --check
 # `firmware` is outside the workspace, so `cargo fmt --all` does not check it.
 rustfmt --edition 2024 --check firmware/build.rs firmware/src/main.rs
 
-echo "==> 2/6 clippy"
+echo "==> 2/7 clippy"
 cargo clippy --workspace --all-targets -- -D warnings
 
-echo "==> 3/6 test"
+echo "==> 3/7 test"
 cargo test --workspace
 
-echo "==> 4/6 coverage"
+echo "==> 4/7 coverage"
 cargo llvm-cov --package tree-core --package tree-mapping --fail-under-lines 85
 
-echo "==> 5/6 crap"
+echo "==> 5/7 crap"
 scripts/crap.sh
 
-echo "==> 6/6 wasm"
+echo "==> 6/7 wasm"
 cargo build --package tree-core --target wasm32-unknown-unknown
 scripts/wasm-size.sh
+
+echo "==> 7/7 page size"
+scripts/web-size.sh
 
 echo "All checks passed."
