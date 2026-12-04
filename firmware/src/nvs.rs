@@ -21,14 +21,11 @@ impl NvsStore {
 
 impl KvStore for NvsStore {
     fn get(&self, key: &str, buf: &mut [u8]) -> Option<usize> {
-        let value = self.nvs.get_raw(key, buf).ok()??;
+        let value = self.nvs.get_blob(key, buf).ok()??;
         Some(value.len())
     }
 
     fn set(&mut self, key: &str, value: &[u8]) -> Result<(), StoreError> {
-        self.nvs
-            .set_raw(key, value)
-            .map(|_| ())
-            .map_err(|_| StoreError::Io)
+        self.nvs.set_blob(key, value).map_err(|_| StoreError::Io)
     }
 }
