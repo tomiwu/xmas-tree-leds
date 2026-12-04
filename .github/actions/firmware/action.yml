@@ -47,6 +47,28 @@ runs:
       working-directory: firmware
       run: cargo build --release --target xtensa-${{ inputs.chip }}-espidf --no-default-features --features ${{ inputs.chip }}
 
+    - name: Cache espflash
+      id: espflash-cache
+      uses: actions/cache@v4
+      with:
+        path: ~/.cargo/bin/espflash
+        key: espflash-4.7.0
+
+    - name: Install espflash
+      if: steps.espflash-cache.outputs.cache-hit != 'true'
+      shell: bash
+      # Run outside the repository: `firmware/.cargo/config.toml` sets the Xtensa target.
+      working-directory: ${{ runner.temp }}
+      run: cargo install espflash --version 4.7.0 --locked
+
+    - name: Check the image size (limit 1.6 MB)
+      shell: bash
+      run: |
+        image="$RUNNER_TEMP/firmware-${{ inputs.chip }}.bin"
+        espflash save-image --chip ${{ inputs.chip }} --flash-size 4mb \
+          firmware/target/xtensa-${{ inputs.chip }}-espidf/release/firmware "$image"
+        scripts/check-image-size.sh "$image" 1600000
+
     - name: Clippy
       shell: bash
       working-directory: firmware

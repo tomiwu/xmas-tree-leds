@@ -10,10 +10,12 @@ use esp_idf_svc::mdns::EspMdns;
 use esp_idf_svc::sys::EspError;
 use tree_core::Engine;
 use tree_core::api::{
-    self, Body, Buffer, MAX_UPLOAD, Method, Page, Request as ApiRequest, Response, read_body,
+    self, Body, Buffer, MAX_UPLOAD, Method, OTA_PATH, Page, Request as ApiRequest, Response,
+    read_body,
 };
 
 use crate::nvs::NvsStore;
+use crate::ota::{self, SharedOta};
 use crate::pixels::RmtPixels;
 
 const INDEX_GZ: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/index.html.gz"));
@@ -66,13 +68,26 @@ fn send(
     writer.write_all(bytes)
 }
 
+/// Stream the body of the request to the other app slot. The body is too large for a buffer.
+fn serve_ota(
+    ota: &SharedOta,
+    mut request: Request<&mut EspHttpConnection<'_>>,
+) -> Result<(), EspIOError> {
+    let result = ota::upload(ota, |buf| request.read(buf));
+    send(request, &Response::ota(result))
+}
+
 /// Answer one request with `tree_core::api::handle`.
 fn serve(
     engine: &SharedEngine,
+    ota: &SharedOta,
     mut request: Request<&mut EspHttpConnection<'_>>,
 ) -> Result<(), EspIOError> {
     let method = api_method(request.method());
     let path = request.uri().to_string();
+    if method == Method::Post && path.split('?').next() == Some(OTA_PATH) {
+        return serve_ota(ota, request);
+    }
     let mut body = [0u8; MAX_UPLOAD + 1];
     let Ok(length) = read_body(|buf| request.read(buf), &mut body) else {
         return send(request, &Response::bad_body());
@@ -93,7 +108,10 @@ fn serve(
 /// Start the HTTP server on port 80. The server uses one wildcard route for
 /// each method. `tree_core::api::handle` finds the route and gives 404 for
 /// an unknown path.
-pub fn start_server(engine: &SharedEngine) -> Result<EspHttpServer<'static>, EspError> {
+pub fn start_server(
+    engine: &SharedEngine,
+    ota: &SharedOta,
+) -> Result<EspHttpServer<'static>, EspError> {
     let config = Configuration {
         http_port: HTTP_PORT,
         stack_size: HTTP_STACK,
@@ -105,7 +123,8 @@ pub fn start_server(engine: &SharedEngine) -> Result<EspHttpServer<'static>, Esp
     let mut server = EspHttpServer::new(&config).map_err(|error| error.0)?;
     for method in [HttpMethod::Get, HttpMethod::Post, HttpMethod::Delete] {
         let engine = Arc::clone(engine);
-        server.fn_handler("/*", method, move |request| serve(&engine, request))?;
+        let ota = Arc::clone(ota);
+        server.fn_handler("/*", method, move |request| serve(&engine, &ota, request))?;
     }
     Ok(server)
 }

@@ -16,6 +16,7 @@ pub mod gamma;
 pub mod map;
 pub mod net;
 pub mod order;
+pub mod ota;
 pub mod ports;
 pub mod power;
 pub mod scan;
@@ -42,6 +43,10 @@ pub use net::{
     WifiState, load_credentials, load_hotspot_password, save_credentials, save_hotspot_password,
 };
 pub use order::ColorOrder;
+pub use ota::{
+    BootAction, CHIP_ID_ESP32, CHIP_ID_ESP32S3, CHUNK_LEN, OtaError, OtaWriter, SLOT_MAX, Update,
+    UpdateState, VALID_WINDOW_MS, Validation, is_healthy, receive,
+};
 pub use ports::{Clock, KvStore, PixelSink, StoreError, WireSink};
 pub use power::{SOFT_START_MS, effective_percent, estimate_ma, limit_power, soft_start_percent};
 pub use scan::{Scan, ScanPhase};
