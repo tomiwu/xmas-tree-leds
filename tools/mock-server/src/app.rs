@@ -49,6 +49,11 @@ impl Answer {
     fn bad_command(error: ParseError) -> Self {
         Self::new(400, JSON, format!(r#"{{"error":"{error:?}"}}"#))
     }
+
+    /// The answer for a body that is too long or that is not UTF-8 text.
+    pub fn bad_body() -> Self {
+        Self::new(400, JSON, r#"{"error":"BadBody"}"#)
+    }
 }
 
 /// Return the model tree positions. A bad model gives no positions.
@@ -244,6 +249,13 @@ mod tests {
     #[test]
     fn query_string_is_ignored() {
         assert_eq!(get(&mut App::new(), "/api/state?x=1").status, 200);
+    }
+
+    #[test]
+    fn bad_body_answer_is_json() {
+        let answer = Answer::bad_body();
+        assert_eq!((answer.status, answer.content_type), (400, JSON));
+        assert_eq!(answer.body, br#"{"error":"BadBody"}"#);
     }
 
     #[test]

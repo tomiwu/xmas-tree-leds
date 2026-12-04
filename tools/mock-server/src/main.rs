@@ -40,20 +40,21 @@ fn into_response(answer: Answer) -> Response<std::io::Cursor<Vec<u8>>> {
         .with_header(header("Cache-Control", "no-store"))
 }
 
-/// Read the request body as text. A body that is not text gives an empty string.
-fn read_body(request: &mut Request) -> String {
+/// Read the request body as text. A body that is not text or that is longer
+/// than `MAX_BODY` gives `None`. The server does not cut a long command.
+fn read_body(request: &mut Request) -> Option<String> {
     let mut body = String::new();
-    let read = request.as_reader().take(MAX_BODY).read_to_string(&mut body);
-    if read.is_err() {
-        body.clear();
-    }
-    body
+    let mut reader = request.as_reader().take(MAX_BODY + 1);
+    let read = reader.read_to_string(&mut body).ok()?;
+    (read as u64 <= MAX_BODY).then_some(body)
 }
 
 fn answer_request(mut request: Request, app: &mut App, started: Instant) {
-    let body = read_body(&mut request);
     let now_ms = started.elapsed().as_millis() as u64;
-    let answer = app.handle(now_ms, request.method(), request.url(), &body);
+    let answer = match read_body(&mut request) {
+        Some(body) => app.handle(now_ms, request.method(), request.url(), &body),
+        None => Answer::bad_body(),
+    };
     // The client can close the connection before the answer. This is not an error.
     let _ = request.respond(into_response(answer));
 }
@@ -95,12 +96,17 @@ mod tests {
 
     /// Send one request over TCP. Return the status line number and the body.
     fn request(addr: SocketAddr, method: &str, path: &str, body: &str) -> (u16, Vec<u8>) {
+        request_bytes(addr, method, path, body.as_bytes())
+    }
+
+    fn request_bytes(addr: SocketAddr, method: &str, path: &str, body: &[u8]) -> (u16, Vec<u8>) {
         let mut stream = TcpStream::connect(addr).unwrap();
-        let text = format!(
-            "{method} {path} HTTP/1.1\r\nHost: test\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+        let head = format!(
+            "{method} {path} HTTP/1.1\r\nHost: test\r\nConnection: close\r\nContent-Length: {}\r\n\r\n",
             body.len()
         );
-        stream.write_all(text.as_bytes()).unwrap();
+        stream.write_all(head.as_bytes()).unwrap();
+        stream.write_all(body).unwrap();
         let mut raw = Vec::new();
         stream.read_to_end(&mut raw).unwrap();
         let split = raw.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
@@ -167,6 +173,18 @@ mod tests {
         let (status, body) = request(addr, "GET", "/api/frame", "");
         assert_eq!((status, body.len()), (200, 1500));
         assert_eq!(request(addr, "GET", "/missing", "").0, 404);
+
+        // The server does not cut a long command and run the first part.
+        let long = format!("effect solid{}extra", " ".repeat(MAX_BODY as usize));
+        let (status, body) = request(addr, "POST", "/api/cmd", &long);
+        assert_eq!(status, 400);
+        assert!(text(&body).contains("BadBody"));
+        let exact = format!("speed 30{}", " ".repeat(MAX_BODY as usize - 8));
+        assert!(text(&request(addr, "POST", "/api/cmd", &exact).1).contains(r#""speed":30"#));
+        assert_eq!(
+            request_bytes(addr, "POST", "/api/cmd", &[0xff, 0xfe]).0,
+            400
+        );
 
         server.unblock();
         handle.join().unwrap();
