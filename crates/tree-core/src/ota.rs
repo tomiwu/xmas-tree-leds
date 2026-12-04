@@ -243,23 +243,25 @@ impl Validation {
     pub const fn new(pending: bool, now_ms: u64) -> Self {
         Self {
             pending,
-            deadline_ms: now_ms + VALID_WINDOW_MS,
+            deadline_ms: now_ms.saturating_add(VALID_WINDOW_MS),
         }
     }
 
     /// Call this often. `healthy` is true when the firmware does its work.
+    /// `MarkValid` and `Rollback` come one time only. A failed rollback does not repeat.
     pub fn tick(&mut self, now_ms: u64, healthy: bool) -> BootAction {
         if !self.pending {
             return BootAction::Wait;
         }
+        if !healthy && now_ms < self.deadline_ms {
+            return BootAction::Wait;
+        }
+        self.pending = false;
         if healthy {
-            self.pending = false;
-            return BootAction::MarkValid;
+            BootAction::MarkValid
+        } else {
+            BootAction::Rollback
         }
-        if now_ms >= self.deadline_ms {
-            return BootAction::Rollback;
-        }
-        BootAction::Wait
     }
 }
 
@@ -521,7 +523,15 @@ mod tests {
         let mut check = Validation::new(true, 1_000);
         assert_eq!(check.tick(60_999, false), BootAction::Wait);
         assert_eq!(check.tick(61_000, false), BootAction::Rollback);
-        assert_eq!(check.tick(62_000, false), BootAction::Rollback);
+        assert_eq!(check.tick(62_000, false), BootAction::Wait);
+        assert_eq!(check.tick(63_000, true), BootAction::Wait);
+    }
+
+    #[test]
+    fn a_start_time_near_the_end_of_u64_does_not_overflow() {
+        let mut check = Validation::new(true, u64::MAX - 1);
+        assert_eq!(check.tick(u64::MAX - 1, false), BootAction::Wait);
+        assert_eq!(check.tick(u64::MAX, false), BootAction::Rollback);
     }
 
     #[test]

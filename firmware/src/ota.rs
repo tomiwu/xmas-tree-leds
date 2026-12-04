@@ -33,21 +33,23 @@ pub fn is_pending(ota: &SharedOta) -> bool {
     matches!(ota.get_running_slot(), Ok(slot) if matches!(slot.state, SlotState::Unverified))
 }
 
-/// Do the action of the boot check.
+/// Do the action of the boot check. `Wait` does not lock `ota`: an upload holds
+/// the lock for a long time, and the main loop must not stop.
 pub fn apply(ota: &SharedOta, action: BootAction) {
+    if action == BootAction::Wait {
+        return;
+    }
     let mut ota = ota.lock().unwrap_or_else(PoisonError::into_inner);
-    match action {
-        BootAction::Wait => {}
-        BootAction::MarkValid => match ota.mark_running_slot_valid() {
+    if action == BootAction::MarkValid {
+        match ota.mark_running_slot_valid() {
             Ok(()) => log::info!("ota: the new firmware is valid"),
             Err(error) => log::warn!("ota: cannot mark the firmware valid: {error}"),
-        },
-        BootAction::Rollback => {
-            log::error!("ota: the new firmware is not valid after 60 s, roll back");
-            let error = ota.mark_running_slot_invalid_and_reboot();
-            log::error!("ota: rollback failed: {error}");
         }
+        return;
     }
+    log::error!("ota: the new firmware is not valid after 60 s, roll back");
+    let error = ota.mark_running_slot_invalid_and_reboot();
+    log::error!("ota: rollback failed: {error}");
 }
 
 /// The other app slot. `begin` opens it and `finish` selects it for the next boot.
@@ -56,7 +58,7 @@ struct SlotWriter<'a> {
     update: Option<EspOtaUpdate<'a>>,
 }
 
-impl<'a> OtaWriter for SlotWriter<'a> {
+impl OtaWriter for SlotWriter<'_> {
     fn begin(&mut self) -> Result<(), OtaError> {
         let ota = self.ota.take().ok_or(OtaError::Sequence)?;
         let update = ota.initiate_update().map_err(|_| OtaError::Flash)?;
@@ -75,10 +77,10 @@ impl<'a> OtaWriter for SlotWriter<'a> {
     }
 
     fn abort(&mut self) {
-        if let Some(update) = self.update.take() {
-            if let Err(error) = update.abort() {
-                log::warn!("ota: abort failed: {error}");
-            }
+        if let Some(update) = self.update.take()
+            && let Err(error) = update.abort()
+        {
+            log::warn!("ota: abort failed: {error}");
         }
     }
 }
@@ -90,7 +92,7 @@ pub fn upload<E>(
 ) -> Result<(), OtaError> {
     let mut ota = ota.lock().unwrap_or_else(PoisonError::into_inner);
     let writer = SlotWriter {
-        ota: Some(&mut ota),
+        ota: Some(&mut *ota),
         update: None,
     };
     let mut update = Update::new(writer, CHIP_ID);
