@@ -9,7 +9,11 @@ CONFIG_FREERTOS_HZ=1000
 # Phone browsers send long request headers. The default is 512 bytes.
 CONFIG_HTTPD_MAX_REQ_HDR_LEN=1024
 
-# The partition table has 24 KB for NVS. The file is in the folder of the crate.
+# The partition table has 24 KB for NVS.
+# ESP-IDF reads a relative path from the build folder of `esp-idf-sys`:
+#   firmware/target/<target>/<profile>/build/esp-idf-sys/<hash>/out
+# Seven `..` steps lead from that folder to `firmware/`. The target folder
+# must stay in `firmware/target` (do not set `CARGO_TARGET_DIR`).
 CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
 CONFIG_PARTITION_TABLE_CUSTOM=y
-CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="../../../../../../../partitions.csv"
