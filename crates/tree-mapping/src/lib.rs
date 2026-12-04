@@ -1,16 +1,9 @@
 //! Pixel finder and view combiner for the camera scan.
+//!
+//! This crate runs on the host and in WASM. It uses the standard library.
 
-/// Return the name of this crate.
-pub fn crate_name() -> &'static str {
-    "tree-mapping"
-}
+pub mod blob;
+pub mod sync;
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn crate_name_is_tree_mapping() {
-        assert_eq!(crate_name(), "tree-mapping");
-    }
-}
+pub use blob::{Blob, GrayImage, MIN_SCORE, RADIUS, find_blob};
+pub use sync::{FLASH_MIN_STEP, find_sync};
