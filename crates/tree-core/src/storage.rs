@@ -21,7 +21,7 @@ const VERSION: u8 = 1;
 /// Magic byte, version byte and CRC-32.
 const OVERHEAD: usize = 6;
 const CRC_LEN: usize = 4;
-const CONFIG_PAYLOAD_LEN: usize = 8 + NAME_MAX;
+const CONFIG_PAYLOAD_LEN: usize = 9 + NAME_MAX;
 const POSITION_LEN: usize = 6;
 const COUNT_LEN: usize = 2;
 
@@ -122,7 +122,8 @@ pub fn encode_config(config: &Config, out: &mut [u8]) -> Result<usize, StorageEr
         p[4..6].copy_from_slice(&config.current_limit_ma.to_le_bytes());
         p[6] = config.wifi_mode as u8;
         p[7] = config.name.len() as u8;
-        p[8..8 + config.name.len()].copy_from_slice(config.name.as_bytes());
+        p[8] = config.brightness_cap;
+        p[9..9 + config.name.len()].copy_from_slice(config.name.as_bytes());
     })
 }
 
@@ -151,7 +152,7 @@ fn parse_count(p: &[u8; CONFIG_PAYLOAD_LEN]) -> Result<u16, StorageError> {
 }
 
 fn parse_name(p: &[u8; CONFIG_PAYLOAD_LEN]) -> Result<heapless::String<NAME_MAX>, StorageError> {
-    let raw = p[8..].get(..usize::from(p[7]));
+    let raw = p[9..].get(..usize::from(p[7]));
     raw.and_then(|b| core::str::from_utf8(b).ok())
         .and_then(|s| heapless::String::try_from(s).ok())
         .ok_or(StorageError::InvalidField)
@@ -166,6 +167,7 @@ pub fn decode_config(bytes: &[u8]) -> Result<Config, StorageError> {
         color_order,
         data_speed,
         current_limit_ma: read_u16(p, 4),
+        brightness_cap: p[8],
         wifi_mode,
         name: parse_name(p)?,
     })
@@ -237,6 +239,7 @@ mod tests {
             color_order: ColorOrder::Grb,
             data_speed: DataSpeed::Khz400,
             current_limit_ma: 1500,
+            brightness_cap: 80,
             wifi_mode: WifiMode::Station,
             name: heapless::String::try_from("tree").unwrap(),
         }
@@ -340,8 +343,8 @@ mod tests {
 
     #[test]
     fn config_decode_rejects_invalid_fields() {
-        // Payload offsets: 0 count, 2 order, 3 speed, 6 wifi, 7 name length, 8 name.
-        let cases: [(usize, u8); 5] = [(2, 9), (3, 9), (6, 9), (7, 33), (8, 0xFF)];
+        // Payload offsets: 0 count, 2 order, 3 speed, 6 wifi, 7 name length, 8 cap, 9 name.
+        let cases: [(usize, u8); 5] = [(2, 9), (3, 9), (6, 9), (7, 33), (9, 0xFF)];
         for (offset, value) in cases {
             let (mut buf, _) = encoded_config();
             buf[2 + offset] = value;
@@ -527,6 +530,7 @@ mod tests {
             speed in 0u8..2,
             wifi in 0u8..2,
             current in any::<u16>(),
+            cap in any::<u8>(),
             name in "[a-zA-Z0-9 \u{105}\u{142}]{0,10}",
         ) {
             let config = Config {
@@ -534,6 +538,7 @@ mod tests {
                 color_order: ColorOrder::from_index(order).unwrap(),
                 data_speed: DataSpeed::from_u8(speed).unwrap(),
                 current_limit_ma: current,
+                brightness_cap: cap,
                 wifi_mode: WifiMode::from_u8(wifi).unwrap(),
                 name: heapless::String::try_from(name.as_str()).unwrap(),
             };

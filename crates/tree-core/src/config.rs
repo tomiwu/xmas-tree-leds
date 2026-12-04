@@ -57,6 +57,8 @@ pub struct Config {
     pub data_speed: DataSpeed,
     /// The current limit in milliamperes.
     pub current_limit_ma: u16,
+    /// The highest brightness in percent. The user brightness stays below it.
+    pub brightness_cap: u8,
     pub wifi_mode: WifiMode,
     /// The device name. It has at most `NAME_MAX` bytes.
     pub name: heapless::String<NAME_MAX>,
@@ -76,6 +78,7 @@ impl Default for Config {
             color_order: ColorOrder::default(),
             data_speed: DataSpeed::default(),
             current_limit_ma: 2000,
+            brightness_cap: 100,
             wifi_mode: WifiMode::default(),
             name: heapless::String::try_from("choinka").unwrap_or_default(),
         }
