@@ -299,10 +299,10 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
         self.execute(crate::command::parse(line)?)
     }
 
-    /// Apply the brightness, the cap and the soft start. Then apply the power
+    /// Apply `brightness`, the cap and the soft start. Then apply the power
     /// limiter. `now_ms` is the time since the boot.
-    fn limit_output(&mut self, now_ms: u64) {
-        let percent = effective_percent(self.brightness, self.config.brightness_cap, now_ms);
+    fn limit_output(&mut self, brightness: u8, now_ms: u64) {
+        let percent = effective_percent(brightness, self.config.brightness_cap, now_ms);
         for pixel in self.frame.pixels_mut() {
             *pixel = scale(*pixel, percent);
         }
@@ -319,21 +319,18 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
         self.now_ms = now_ms;
         match self.scan.tick(now_ms) {
             ScanPhase::Idle => self.render_effect(now_ms),
-            phase => self.render_scan(phase),
+            phase => self.render_scan(phase, now_ms),
         }
         self.sink.write_frame(&self.frame);
     }
 
-    /// Render a scan phase. A flash goes through the power limiter. The pixel
-    /// level of the scan is low, thus it does not.
-    fn render_scan(&mut self, phase: ScanPhase) {
+    /// Render a scan phase. A flash ignores the user brightness. It obeys the
+    /// brightness cap and the power limiter. The pixel level of
+    /// the scan is low, thus it ignores all of them.
+    fn render_scan(&mut self, phase: ScanPhase, now_ms: u64) {
         fill_frame(&mut self.frame, phase);
         if phase.is_flash() {
-            limit_power(
-                &mut self.frame,
-                MA_PER_CHANNEL_FULL,
-                self.config.current_limit_ma,
-            );
+            self.limit_output(100, now_ms);
         }
     }
 
@@ -346,7 +343,7 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
                 effect_seconds(now_ms),
                 &self.params,
             );
-            self.limit_output(now_ms);
+            self.limit_output(self.brightness, now_ms);
         } else {
             self.frame.fill(Rgb::BLACK);
         }
@@ -533,6 +530,7 @@ mod tests {
     #[test]
     fn a_scan_lights_each_pixel_in_order_and_ends_with_the_effect() {
         let mut engine = engine();
+        engine.execute_line("color a 400000").unwrap();
         engine.tick(T0);
         engine.execute_line("scan start 100").unwrap();
         let cases = [
@@ -543,16 +541,14 @@ mod tests {
             (1700, [0, 0, 51]),
             (1800, [0, 0, 0]),
             (2300, [255, 255, 255]),
-            (2800, [255, 255, 255]),
+            (2799, [255, 255, 255]),
+            (2800, [64, 64, 64]),
         ];
         for (ms, levels) in cases {
             engine.tick(T0 + ms);
             assert_eq!(scan_levels(&engine), levels, "{ms} ms after the start");
         }
-        engine.tick(T0 + 2800);
         assert!(!engine.status().scanning);
-        engine.tick(T0 + 2810);
-        assert_eq!(scan_levels(&engine), [255, 255, 255]);
     }
 
     #[test]
@@ -581,19 +577,22 @@ mod tests {
     }
 
     #[test]
-    fn status_and_a_wrong_command_keep_or_stop_the_scan_as_expected() {
+    fn status_and_a_wrong_line_do_not_stop_the_scan() {
         let mut engine = engine();
         engine.execute_line("scan start").unwrap();
         engine.execute_line("status").unwrap();
+        assert!(engine.status().scanning);
+        assert!(engine.execute_line("scan now").is_err());
         assert!(engine.status().scanning);
         engine.execute_line("scan start 50").unwrap();
         assert!(engine.status().scanning);
     }
 
     #[test]
-    fn the_scan_ignores_the_power_limiter_for_the_pixel_level_only() {
+    fn a_flash_obeys_the_cap_and_the_limiter_and_a_pixel_ignores_them() {
         let mut engine = engine_with(Config {
-            current_limit_ma: 20,
+            current_limit_ma: 2,
+            brightness_cap: 50,
             ..Config::default()
         });
         engine.execute_line("brightness 10").unwrap();
@@ -601,9 +600,22 @@ mod tests {
         engine.tick(T0);
         engine.execute_line("scan start 100").unwrap();
         engine.tick(T0 + 1000);
-        assert_eq!(scan_levels(&engine), [28, 28, 28]);
+        assert_eq!(scan_levels(&engine), [2, 2, 2]);
         engine.tick(T0 + 1500);
         assert_eq!(scan_levels(&engine), [51, 0, 0]);
+    }
+
+    #[test]
+    fn a_flash_ignores_the_user_brightness_and_obeys_the_cap() {
+        let mut engine = engine_with(Config {
+            brightness_cap: 50,
+            ..Config::default()
+        });
+        engine.execute_line("brightness 10").unwrap();
+        engine.tick(T0);
+        engine.execute_line("scan start 100").unwrap();
+        engine.tick(T0 + 1000);
+        assert_eq!(scan_levels(&engine), [127, 127, 127]);
     }
 
     #[test]

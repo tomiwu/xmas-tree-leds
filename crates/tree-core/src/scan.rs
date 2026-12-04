@@ -188,7 +188,7 @@ fn pixel_color() -> Rgb {
 }
 
 /// Draw the phase in the frame. A flash is full white. The caller applies the
-/// power limiter to a flash. A lit pixel has the level `PIXEL_PERCENT`.
+/// brightness cap and the power limiter to a flash. A lit pixel has the level `PIXEL_PERCENT`.
 pub fn fill_frame(frame: &mut Frame, phase: ScanPhase) {
     frame.fill(if phase.is_flash() {
         Rgb::WHITE
