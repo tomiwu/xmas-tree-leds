@@ -11,6 +11,8 @@ esp32 = []
 esp32s3 = []
 
 [dependencies]
+# The version that `esp-idf-svc` uses. The feature `rmt-legacy` gives `rmt::TxRmtDriver` (PRD D3).
+esp-idf-hal = { version = "=0.48.0", default-features = false, features = ["rmt-legacy"] }
 esp-idf-svc = "=0.54.2"
 log = "0.4.35"
 tree-core = { path = "../crates/tree-core" }

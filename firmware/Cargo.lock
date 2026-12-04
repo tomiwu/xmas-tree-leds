@@ -620,6 +620,7 @@ name = "firmware"
 version = "0.1.0"
 dependencies = [
  "embuild",
+ "esp-idf-hal",
  "esp-idf-svc",
  "log",
  "tree-core",
