@@ -16,6 +16,24 @@ Each release has two files for each chip and one checksum file. `<version>` is t
 
 The workflow `release` (file `.github/workflows/release.yml`) makes these files. It runs on a tag `v*`. A manual run with `dry_run` set to true makes the same files as workflow artifacts. The artifacts are `choinka-esp32`, `choinka-esp32s3` and `SHA256SUMS`. The version in the file names of a manual run is `dev-<commit>`.
 
+Each green run of the workflow `ci` on `main` also keeps these files as artifacts for 30 days. The artifacts are `choinka-esp32` and `choinka-esp32s3`. Each one has the merged image and the app image. The version in the file names is `dev-<commit>`. A pull request run does not keep artifacts.
+
+To get the newest build, find the run id of the newest green run of `ci` on `main`. Then download the artifact for your chip:
+
+```
+gh run list --workflow ci --branch main --event push --status success --limit 1
+gh run download <run id> -n choinka-esp32s3
+```
+
+The same run has the ELF files `firmware-elf-esp32` and `firmware-elf-esp32s3`. The ELF file has the symbols of the build. Use it to decode the addresses of a panic backtrace:
+
+```
+gh run download <run id> -n firmware-elf-esp32s3
+xtensa-esp-elf-addr2line -pfiaC -e firmware <addresses>
+```
+
+The tool `xtensa-esp-elf-addr2line` is part of the Xtensa toolchain that `espup` installs. Use the ELF file of the same run as the image on the board. The release build has no line data for the Rust code. For a Rust frame, the tool shows the function name and `??` for the file and line.
+
 Use the file for your chip. The firmware refuses an OTA image for the other chip. A USB flash of the wrong image gives a boot loop. Recover it with section 5.
 
 Check the files before you flash:
