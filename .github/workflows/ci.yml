@@ -63,6 +63,8 @@ jobs:
           toolchain: ${{ env.RUST_VERSION }}
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace
+      # The page tests need Node. The runner has it.
+      - run: node --test web/app.test.mjs
       - run: scripts/web-size.sh
       - run: scripts/check-image-size.test.sh
 

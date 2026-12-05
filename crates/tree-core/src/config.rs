@@ -6,6 +6,11 @@ use crate::order::ColorOrder;
 /// The longest name in bytes.
 pub const NAME_MAX: usize = 32;
 
+/// The lowest current limit in milliamperes that a command can set.
+pub const CURRENT_MIN_MA: u16 = 100;
+/// The highest current limit in milliamperes that a command can set.
+pub const CURRENT_MAX_MA: u16 = 60_000;
+
 /// The data speed of the pixel chips.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum DataSpeed {
@@ -23,6 +28,23 @@ impl DataSpeed {
             0 => Some(Self::Khz800),
             1 => Some(Self::Khz400),
             _ => None,
+        }
+    }
+
+    /// Return the speed for a number of kilohertz (800 or 400), or `None`.
+    pub fn from_khz(khz: u16) -> Option<Self> {
+        match khz {
+            800 => Some(Self::Khz800),
+            400 => Some(Self::Khz400),
+            _ => None,
+        }
+    }
+
+    /// Return the speed in kilohertz.
+    pub fn khz(self) -> u16 {
+        match self {
+            Self::Khz800 => 800,
+            Self::Khz400 => 400,
         }
     }
 }
@@ -95,6 +117,15 @@ mod tests {
         assert_eq!(DataSpeed::from_u8(0), Some(DataSpeed::Khz800));
         assert_eq!(DataSpeed::from_u8(1), Some(DataSpeed::Khz400));
         assert_eq!(DataSpeed::from_u8(2), None);
+    }
+
+    #[test]
+    fn data_speed_khz_round_trips() {
+        for speed in [DataSpeed::Khz800, DataSpeed::Khz400] {
+            assert_eq!(DataSpeed::from_khz(speed.khz()), Some(speed));
+        }
+        assert_eq!(DataSpeed::from_khz(0), None);
+        assert_eq!(DataSpeed::from_khz(500), None);
     }
 
     #[test]

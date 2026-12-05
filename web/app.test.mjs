@@ -1,0 +1,70 @@
+// Tests for the map file functions of `app.js`. Run: node --test web/app.test.mjs
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import vm from "node:vm";
+
+// A stand-in for any object of the browser. All calls and reads give it back.
+const stub = new Proxy(function () {}, { get: () => stub, apply: () => stub, set: () => true });
+const page = {
+  document: { getElementById: () => stub, createElement: () => stub },
+  fetch: () => stub,
+  setInterval: () => 0,
+  setTimeout: () => 0,
+  localStorage: { getItem: () => null },
+};
+vm.createContext(page);
+vm.runInContext(readFileSync(new URL("./app.js", import.meta.url), "utf8"), page);
+const { crc32, mapToJson, jsonToMap } = page;
+
+/** The record that `encode_positions` of `tree-core` gives for these positions. Same bytes as in `map.rs`. */
+const RECORD_HEX = "d00102000100feff03002c0170fef401f98cd6ec";
+const POSITIONS = [[1, -2, 3], [300, -400, 500]];
+
+const bytesOf = (hex) => Uint8Array.from(Buffer.from(hex, "hex"));
+const fileOf = (fields) => JSON.stringify({ format: "choinka-map", version: 1, positions: POSITIONS, ...fields });
+
+test("crc32 gives the standard check value", () => {
+  assert.equal(crc32(new TextEncoder().encode("123456789")), 0xcbf43926);
+});
+
+test("export gives the positions of the record from the tree", () => {
+  const file = JSON.parse(mapToJson(bytesOf(RECORD_HEX).buffer));
+  assert.deepEqual(file.positions, POSITIONS);
+  assert.deepEqual([file.format, file.version, file.pixels], ["choinka-map", 1, 2]);
+});
+
+test("import gives the record that the tree accepts", () => {
+  assert.equal(Buffer.from(jsonToMap(fileOf({}), 2)).toString("hex"), RECORD_HEX);
+});
+
+test("export then import is a round trip", () => {
+  const positions = Array.from({ length: 300 }, (_, i) => [i - 150, 1000 - i * 7, 32767 - i]);
+  const record = jsonToMap(fileOf({ positions }), 300);
+  assert.deepEqual(JSON.parse(mapToJson(record.buffer)).positions, positions);
+});
+
+test("import refuses a bad file", () => {
+  const cases = [
+    ["not json {", /not JSON/],
+    ["null", /not a Choinka map/],
+    [fileOf({ format: "other" }), /not a Choinka map/],
+    [fileOf({ version: 2 }), /not a Choinka map/],
+    [fileOf({ positions: "none" }), /not a Choinka map/],
+    [fileOf({ positions: [[1, 2, 3]] }), /has 1 positions. The tree has 2 pixels/],
+    [fileOf({ positions: [[1, 2, 3], [1, 2]] }), /Position 2 is not valid/],
+    [fileOf({ positions: [[1, 2, 3], [1, 2.5, 3]] }), /Position 2 is not valid/],
+    [fileOf({ positions: [[1, 2, 3], [1, 2, 32768]] }), /Position 2 is not valid/],
+    [fileOf({ positions: [[1, 2, 3], "x"] }), /Position 2 is not valid/],
+  ];
+  for (const [text, message] of cases) {
+    assert.throws(() => jsonToMap(text, 2), message, text);
+  }
+});
+
+test("export refuses a record that is not valid", () => {
+  const cases = [new ArrayBuffer(0), new ArrayBuffer(8), bytesOf(RECORD_HEX.slice(0, -2)).buffer, bytesOf("ff" + RECORD_HEX.slice(2)).buffer];
+  for (const buffer of cases) {
+    assert.throws(() => mapToJson(buffer), /not valid/);
+  }
+});
