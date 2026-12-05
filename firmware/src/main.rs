@@ -21,8 +21,8 @@ use esp_idf_svc::sntp::EspSntp;
 use esp_idf_svc::sys::{EspError, uxTaskGetStackHighWaterMark};
 use esp_idf_svc::wifi::{BlockingWifi, EspWifi};
 use tree_core::{
-    Engine, Validation, WifiManager, WifiState, is_healthy, is_stack_low, load_credentials,
-    load_hotspot_password,
+    Engine, STACK_WARN_BYTES, Validation, WifiManager, WifiState, is_healthy, is_stack_low,
+    load_credentials, load_hotspot_password,
 };
 
 use crate::nvs::NvsStore;
@@ -48,7 +48,7 @@ fn log_free_stack() {
     let free = unsafe { uxTaskGetStackHighWaterMark(std::ptr::null_mut()) };
     log::info!("stack: {free} bytes free");
     if is_stack_low(free) {
-        log::warn!("stack: less than 4096 bytes free: the main task can overflow");
+        log::warn!("stack: less than {STACK_WARN_BYTES} bytes free: the main task can overflow");
     }
 }
 
