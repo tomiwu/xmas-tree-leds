@@ -258,7 +258,7 @@ fn write_state(
         w,
         concat!(
             r#"{{"on":{},"effect":"{}","brightness":{},"speed":{},"#,
-            r#""color_a":"{}","color_b":"{}","scanning":{},"effects":["#
+            r#""color_a":"{}","color_b":"{}","scanning":{},"game":"{}","score":{},"effects":["#
         ),
         status.on,
         status.effect,
@@ -267,6 +267,8 @@ fn write_state(
         hex(status.color_a),
         hex(status.color_b),
         status.scanning,
+        status.game,
+        status.score,
     )?;
     write_effects(w)?;
     write!(
@@ -557,6 +559,7 @@ mod tests {
             concat!(
                 r#"{{"on":true,"effect":"{}","brightness":100,"speed":25,"#,
                 r#""color_a":"ffffff","color_b":"000000","scanning":false,"#,
+                r#""game":"off","score":0,"#,
                 r#""effects":[{}],"pixels":3,"order":"rgb","data_khz":800,"#,
                 r#""current_ma":2000,"time_ms":0}}"#
             ),
@@ -564,6 +567,25 @@ mod tests {
             names.join(","),
         );
         assert_eq!(body, expected);
+    }
+
+    #[test]
+    fn game_commands_change_the_game_in_the_state() {
+        let mut engine = engine();
+        let (status, body) = post(&mut engine, "game snake start");
+        assert_eq!(status, 200);
+        assert!(body.contains(r#""game":"playing","score":0"#));
+        assert!(
+            post(&mut engine, "game snake left")
+                .1
+                .contains(r#""game":"playing""#)
+        );
+        assert!(
+            post(&mut engine, "game snake stop")
+                .1
+                .contains(r#""game":"off""#)
+        );
+        assert_eq!(post(&mut engine, "game snake jump").0, 400);
     }
 
     #[test]

@@ -75,3 +75,10 @@ form { margin: 0 0 12px; }
 form label { display: block; margin: 8px 0; font-size: 0.9rem; }
 form button { margin-top: 4px; }
 #move button { margin: 4px 0; }
+
+.pad { display: grid; grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(3, 84px); gap: 8px; margin: 8px 0; }
+.pad button { font-size: 2rem; min-height: 84px; }
+.pad .up { grid-column: 2; grid-row: 1; }
+.pad .left { grid-column: 1; grid-row: 2; }
+.pad .right { grid-column: 3; grid-row: 2; }
+.pad .down { grid-column: 2; grid-row: 3; }

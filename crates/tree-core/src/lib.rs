@@ -14,7 +14,9 @@ pub mod effect;
 mod effects_more;
 pub mod engine;
 pub mod frame;
+pub mod game;
 pub mod gamma;
+pub mod grid;
 pub mod map;
 pub mod net;
 pub mod order;
@@ -23,6 +25,7 @@ pub mod playlist;
 pub mod ports;
 pub mod power;
 pub mod scan;
+pub mod snake;
 pub mod spiral;
 pub mod storage;
 #[cfg(any(test, feature = "std"))]
@@ -37,7 +40,9 @@ pub use config::{Config, DataSpeed, NAME_MAX, WifiMode};
 pub use effect::{EFFECTS, Effect, EffectFn, Params, find_effect, next_effect, render};
 pub use engine::{CONFIG_KEY, Engine, Reply, Status};
 pub use frame::{Frame, FrameError, MAX_PIXELS, PixelPos};
+pub use game::{Game, GamePhase};
 pub use gamma::GammaTable;
+pub use grid::{CELLS, COLS, Grid, ROWS};
 pub use map::{
     MAP_KEY, MAP_MAX, MapError, clear_map, default_positions, load_positions, parse_map, save_map,
 };
@@ -55,6 +60,7 @@ pub use playlist::{MAX_AUTO_SECONDS, Playlist};
 pub use ports::{Clock, KvStore, PixelSink, StoreError, WireSink};
 pub use power::{SOFT_START_MS, effective_percent, estimate_ma, limit_power, soft_start_percent};
 pub use scan::{Scan, ScanPhase};
+pub use snake::{Dir, Snake};
 pub use spiral::{MAX_LENGTH, MAX_TURNS, Positions, SpiralError, SpiralParams, spiral_positions};
 pub use storage::{
     CONFIG_LEN, StorageError, decode_config, decode_positions, encode_config, encode_positions,

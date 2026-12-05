@@ -11,6 +11,7 @@ use crate::order::ColorOrder;
 use crate::playlist::MAX_AUTO_SECONDS;
 use crate::ports::StoreError;
 use crate::scan::{MAX_SLOT_MS, MIN_SLOT_MS};
+use crate::snake::Dir;
 
 /// The two colour slots of an effect.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,6 +50,12 @@ pub enum Command {
     ForgetMap,
     /// Delete the saved Wi-Fi data. The tree restarts and makes the hotspot.
     ForgetWifi,
+    /// Start a Snake game. A game that runs restarts.
+    GameStart,
+    /// Turn the snake.
+    GameTurn(Dir),
+    /// End the game. The tree shows the effect again.
+    GameStop,
 }
 
 /// An error from the parser.
@@ -78,6 +85,10 @@ pub enum ParseError {
     UnknownOrder,
     /// The word after `forget` is not `map` or `wifi`.
     UnknownForgetTarget,
+    /// The word after `game` is not `snake`.
+    UnknownGame,
+    /// The word after `game snake` is not `start`, `stop`, `left`, `right`, `up` or `down`.
+    UnknownGameAction,
     /// The engine could not save the change in the store.
     StoreFailed,
 }
@@ -115,6 +126,7 @@ fn parse_args(name: &str, words: &mut Words) -> Result<Command, ParseError> {
         "color" => parse_color(words),
         "scan" => parse_scan(words),
         "forget" => parse_forget(words),
+        "game" => parse_game(words),
         _ => parse_with_arg(name, words),
     }
 }
@@ -215,6 +227,24 @@ fn parse_forget(words: &mut Words) -> Result<Command, ParseError> {
     }
 }
 
+/// Parse the words after `game`: `snake` and an action.
+fn parse_game(words: &mut Words) -> Result<Command, ParseError> {
+    if next_word(words)? != "snake" {
+        return Err(ParseError::UnknownGame);
+    }
+    parse_game_action(next_word(words)?)
+}
+
+fn parse_game_action(word: &str) -> Result<Command, ParseError> {
+    match word {
+        "start" => Ok(Command::GameStart),
+        "stop" => Ok(Command::GameStop),
+        _ => Dir::from_name(word)
+            .map(Command::GameTurn)
+            .ok_or(ParseError::UnknownGameAction),
+    }
+}
+
 fn parse_color(words: &mut Words) -> Result<Command, ParseError> {
     let slot = parse_slot(next_word(words)?)?;
     Ok(Command::Color(slot, parse_hex(next_word(words)?)?))
@@ -281,6 +311,21 @@ mod tests {
     }
 
     #[test]
+    fn game_commands() {
+        assert_eq!(parse("game snake start"), Ok(Command::GameStart));
+        assert_eq!(parse("game snake stop"), Ok(Command::GameStop));
+        for (word, dir) in [
+            ("left", Dir::Left),
+            ("right", Dir::Right),
+            ("up", Dir::Up),
+            ("down", Dir::Down),
+        ] {
+            let line = std::format!("game snake {word}");
+            assert_eq!(parse(&line), Ok(Command::GameTurn(dir)));
+        }
+    }
+
+    #[test]
     fn setting_commands() {
         assert_eq!(parse("pixels 1"), Ok(Command::Pixels(1)));
         assert_eq!(parse("pixels 1024"), Ok(Command::Pixels(1024)));
@@ -341,6 +386,11 @@ mod tests {
             ("color a", ParseError::MissingArgument),
             ("on now", ParseError::ExtraArgument),
             ("speed 5 6", ParseError::ExtraArgument),
+            ("game", ParseError::MissingArgument),
+            ("game snake", ParseError::MissingArgument),
+            ("game chess start", ParseError::UnknownGame),
+            ("game snake jump", ParseError::UnknownGameAction),
+            ("game snake left now", ParseError::ExtraArgument),
             ("brightness x", ParseError::BadNumber),
             ("brightness -1", ParseError::BadNumber),
             ("speed 99999999999", ParseError::OutOfRange),

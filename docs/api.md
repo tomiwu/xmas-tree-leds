@@ -48,6 +48,17 @@ The token is plain text on the network (HTTP, not HTTPS). Use it on a trusted Wi
 
 `POST /api/cmd` also takes these commands: `pixels <n>`, `order <name>`, `data <khz>`, `current <ma>`, `forget map` and `forget wifi`. The state has the fields `order`, `data_khz` and `current_ma`. See [move.md](move.md) for the ranges and the steps.
 
+## Game commands
+
+The tree can play Snake. `POST /api/cmd` takes these commands: `game snake start`, `game snake left`, `game snake right`, `game snake up`, `game snake down` and `game snake stop`.
+
+- The grid has 12 columns around the trunk and 6 rows in height. The columns wrap around the tree. The top and the bottom are walls.
+- Each pixel lights with its cell. A row must be as high as one turn of the spiral. Then each cell has pixels.
+- The snake is green with a white head. The food is orange. After a game over, the snake is red. `game snake start` starts a new game.
+- The snake moves faster when it is longer.
+- The brightness, `on` and `off` do not end the game. Any other command ends it.
+- The state has the fields `game` (`off`, `playing` or `over`) and `score`.
+
 ## Examples for the bot
 
 Keep the token in an environment variable. Do not put it in a file in the repository.
