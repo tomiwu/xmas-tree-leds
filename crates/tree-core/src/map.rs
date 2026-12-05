@@ -3,7 +3,8 @@
 //! The `KvStore` holds the map as one record from `storage`. A missing or damaged
 //! record gives the computed spiral.
 
-use crate::frame::MAX_PIXELS;
+use crate::buf::Bounded;
+use crate::frame::{MAX_PIXELS, PixelPos};
 use crate::ports::{KvStore, StoreError};
 use crate::spiral::{Positions, SpiralParams, spiral_positions};
 use crate::storage::decode_positions;
@@ -55,9 +56,7 @@ pub fn parse_map(bytes: &[u8], count: u16) -> Result<Positions, MapError> {
     }
     // Decode into the result. A second table of `MAX_PIXELS` positions (6 KB)
     // does not fit well on the stack of the HTTP task.
-    let mut out = Positions::new();
-    // The capacity of `Positions` is `MAX_PIXELS`. The resize cannot fail.
-    out.resize_default(MAX_PIXELS).ok();
+    let mut out = Positions::filled(MAX_PIXELS, PixelPos::default()).unwrap_or_default();
     let found = decode_positions(bytes, &mut out).map_err(|_| MapError::Invalid)?;
     if found != usize::from(count) {
         return Err(MapError::WrongCount);
@@ -96,7 +95,6 @@ pub fn clear_map<K: KvStore>(store: &mut K) -> Result<(), StoreError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::frame::PixelPos;
     use crate::storage::{encode_positions, positions_len};
     use crate::testing::FakeStore;
     use std::vec::Vec;

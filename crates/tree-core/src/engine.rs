@@ -15,6 +15,7 @@ use crate::ports::{KvStore, PixelSink, StoreError};
 use crate::power::{effective_percent, limit_power};
 use crate::scan::{Scan, ScanPhase, fill_frame};
 use crate::schedule::{Schedule, ScheduleStatus, load_schedule};
+use crate::spiral::Positions;
 use crate::storage::{CONFIG_LEN, decode_config, encode_config};
 
 mod schedule;
@@ -153,7 +154,7 @@ pub struct Engine<S: PixelSink, K: KvStore> {
     sink: S,
     store: K,
     config: Config,
-    positions: heapless::Vec<PixelPos, MAX_PIXELS>,
+    positions: Positions,
     frame: Frame,
     effect: &'static Effect,
     params: Params,
@@ -186,7 +187,7 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
             sink,
             store,
             config,
-            positions: heapless::Vec::new(),
+            positions: Positions::default(),
             frame,
             effect: &EFFECTS[0],
             params: Params::default(),
@@ -1056,5 +1057,32 @@ mod tests {
             let _ = engine.execute_line(&line);
             engine.tick(now);
         }
+    }
+}
+
+/// The size checks need the buffers on the heap (feature `alloc`).
+#[cfg(all(test, feature = "alloc"))]
+mod size_tests {
+    use super::*;
+    use crate::testing::{FakeSink, FakeStore};
+
+    /// The main task of the firmware moves the `Engine` by value. A big `Engine`
+    /// overflows the stack of that task (issue #70).
+    #[test]
+    fn engine_is_small_enough_to_move_on_the_stack() {
+        let size = core::mem::size_of::<Engine<FakeSink, FakeStore>>();
+        assert!(
+            size <= 2048,
+            "Engine is {size} bytes: it can overflow the stack of the main task"
+        );
+    }
+
+    #[test]
+    fn frame_is_small_enough_to_move_on_the_stack() {
+        let size = core::mem::size_of::<Frame>();
+        assert!(
+            size <= 2048,
+            "Frame is {size} bytes: it can overflow the stack of the main task"
+        );
     }
 }

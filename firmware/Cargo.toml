@@ -15,7 +15,7 @@ esp32s3 = []
 esp-idf-hal = { version = "=0.48.0", default-features = false, features = ["rmt-legacy"] }
 esp-idf-svc = "=0.54.2"
 log = "0.4.35"
-tree-core = { path = "../crates/tree-core" }
+tree-core = { path = "../crates/tree-core", features = ["alloc"] }
 
 [build-dependencies]
 embuild = "0.33.7"

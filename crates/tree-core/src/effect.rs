@@ -234,7 +234,7 @@ pub(crate) mod tests {
         effect(Vec3::new(x, y, z), t, &params())
     }
 
-    pub(crate) fn tree_positions() -> heapless::Vec<PixelPos, { crate::frame::MAX_PIXELS }> {
+    pub(crate) fn tree_positions() -> crate::spiral::Positions {
         spiral_positions(&SpiralParams {
             count: 500,
             height: 3500.0,
