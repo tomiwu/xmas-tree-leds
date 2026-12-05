@@ -1,0 +1,83 @@
+name: release
+
+# A tag `v*` builds both images and makes a GitHub release.
+# A manual run with `dry_run` true builds the same files and keeps them as workflow
+# artifacts. It does not make a release. Use it on a pull request branch.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Build the files only. Do not make a release.
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+# The job names here are not in the list of required jobs of branch protection.
+jobs:
+  build:
+    name: build-${{ matrix.chip }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: true
+      matrix:
+        chip: [esp32, esp32s3]
+    steps:
+      - uses: actions/checkout@v4
+      # Build, install espflash 4.7.0, check the image size and run clippy.
+      - uses: ./.github/actions/firmware
+        with:
+          chip: ${{ matrix.chip }}
+      - name: Make the release files
+        env:
+          CHIP: ${{ matrix.chip }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          version="dev-${GITHUB_SHA::7}"
+          if [ "$REF_TYPE" = "tag" ]; then version="$REF_NAME"; fi
+          scripts/package-release.sh "$CHIP" "$version" "dist"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: choinka-${{ matrix.chip }}
+          path: dist/choinka-*.bin
+          if-no-files-found: error
+
+  release:
+    name: release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: choinka-*
+          path: dist
+          merge-multiple: true
+      - name: Make the checksums
+        working-directory: dist
+        run: |
+          sha256sum choinka-*.bin > SHA256SUMS
+          sha256sum --check SHA256SUMS
+      # Keep the checksums as an artifact in each run. A manual run without a tag
+      # makes no release, so this is the only copy of the checksums.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SHA256SUMS
+          path: dist/SHA256SUMS
+      - name: Attach the files to the GitHub release
+        if: ${{ github.event_name == 'push' || (!inputs.dry_run && github.ref_type == 'tag') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* --title "$TAG" --generate-notes --verify-tag
+          fi

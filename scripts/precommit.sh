@@ -63,5 +63,6 @@ echo "==> 8/8 links and scripts"
 scripts/check-links.test.sh
 scripts/check-links.sh
 scripts/check-image-size.test.sh
+scripts/package-release.test.sh
 
 echo "All checks passed."
