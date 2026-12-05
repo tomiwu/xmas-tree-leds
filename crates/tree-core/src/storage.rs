@@ -22,6 +22,9 @@ const VERSION: u8 = 1;
 const OVERHEAD: usize = 6;
 const CRC_LEN: usize = 4;
 const CONFIG_PAYLOAD_LEN: usize = 10 + NAME_MAX;
+/// The config payload size before the captive portal flag. The name starts at byte 9.
+/// The decoder reads this layout, so an update keeps the saved settings.
+const OLD_CONFIG_PAYLOAD_LEN: usize = 9 + NAME_MAX;
 const POSITION_LEN: usize = 6;
 const COUNT_LEN: usize = 2;
 
@@ -129,10 +132,22 @@ pub fn encode_config(config: &Config, out: &mut [u8]) -> Result<usize, StorageEr
 }
 
 /// Return the payload of a config record as a fixed-size array.
-fn config_payload(bytes: &[u8]) -> Result<&[u8; CONFIG_PAYLOAD_LEN], StorageError> {
-    read_record(bytes, CONFIG_MAGIC)?
-        .try_into()
-        .map_err(|_| StorageError::BadLength)
+/// An old payload gets the captive portal flag on.
+fn config_payload(bytes: &[u8]) -> Result<[u8; CONFIG_PAYLOAD_LEN], StorageError> {
+    let payload = read_record(bytes, CONFIG_MAGIC)?;
+    match payload.len() {
+        OLD_CONFIG_PAYLOAD_LEN => Ok(upgrade_payload(payload)),
+        _ => payload.try_into().map_err(|_| StorageError::BadLength),
+    }
+}
+
+/// Move the name of an old payload one byte up and set the captive portal flag.
+fn upgrade_payload(old: &[u8]) -> [u8; CONFIG_PAYLOAD_LEN] {
+    let mut p = [0u8; CONFIG_PAYLOAD_LEN];
+    p[..9].copy_from_slice(&old[..9]);
+    p[9] = 1;
+    p[10..].copy_from_slice(&old[9..]);
+    p
 }
 
 fn parse_modes(
@@ -161,7 +176,7 @@ fn parse_name(p: &[u8; CONFIG_PAYLOAD_LEN]) -> Result<heapless::String<NAME_MAX>
 
 /// Read a `Config` from `bytes`. The input must hold exactly one record.
 pub fn decode_config(bytes: &[u8]) -> Result<Config, StorageError> {
-    let p = config_payload(bytes)?;
+    let p = &config_payload(bytes)?;
     let (color_order, data_speed, wifi_mode) = parse_modes(p)?;
     Ok(Config {
         pixel_count: parse_count(p)?,
@@ -344,6 +359,19 @@ mod tests {
         buf[2 + 9] = 1;
         reseal(&mut buf);
         assert!(decode_config(&buf).unwrap().captive_portal);
+    }
+
+    #[test]
+    fn an_old_config_record_keeps_the_settings() {
+        let (buf, _) = encoded_config();
+        let mut old = std::vec::Vec::from(&buf[..2 + 9]);
+        old.extend_from_slice(&buf[2 + 10..CONFIG_LEN - CRC_LEN]);
+        old.extend_from_slice(&crc32(&old).to_le_bytes());
+        let expected = Config {
+            captive_portal: true,
+            ..sample_config()
+        };
+        assert_eq!(decode_config(&old), Ok(expected));
     }
 
     #[test]

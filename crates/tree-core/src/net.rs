@@ -299,6 +299,10 @@ impl WifiManager {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use crate::testing::{FakeStore, FakeWifi, WifiCall};
+    use std::string::ToString;
+
     #[test]
     fn only_the_hotspot_states_are_hotspot() {
         assert!(WifiState::NoCredentials.is_hotspot());
@@ -306,10 +310,6 @@ mod tests {
         assert!(!WifiState::Connecting { since_ms: 0 }.is_hotspot());
         assert!(!WifiState::Connected.is_hotspot());
     }
-
-    use super::*;
-    use crate::testing::{FakeStore, FakeWifi, WifiCall};
-    use std::string::ToString;
 
     fn credentials() -> Credentials {
         Credentials::new("home", "secret-pass").unwrap()
