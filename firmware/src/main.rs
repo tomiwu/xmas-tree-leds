@@ -6,6 +6,7 @@ mod nvs;
 mod ota;
 mod pins;
 mod pixels;
+mod time;
 mod wifi;
 
 use std::sync::{Arc, Mutex, PoisonError};
@@ -16,14 +17,16 @@ use esp_idf_svc::hal::peripherals::Peripherals;
 use esp_idf_svc::log::EspLogger;
 use esp_idf_svc::nvs::EspDefaultNvsPartition;
 use esp_idf_svc::ota::EspOta;
+use esp_idf_svc::sntp::EspSntp;
 use esp_idf_svc::sys::EspError;
 use esp_idf_svc::wifi::{BlockingWifi, EspWifi};
 use tree_core::{
-    Engine, Validation, WifiManager, is_healthy, load_credentials, load_hotspot_password,
+    Engine, Validation, WifiManager, WifiState, is_healthy, load_credentials, load_hotspot_password,
 };
 
 use crate::nvs::NvsStore;
 use crate::pixels::{RmtPixels, spawn_render_task};
+use crate::time::{SystemClock, set_time_zone, start_sntp};
 use crate::wifi::{DEFAULT_HOTSPOT_PASSWORD, EspWifiControl};
 
 const CHIP: &str = if cfg!(feature = "esp32s3") {
@@ -42,6 +45,7 @@ fn main() -> Result<(), EspError> {
     esp_idf_svc::sys::link_patches();
     EspLogger::initialize_default();
     log::info!("hello from {CHIP}");
+    set_time_zone();
 
     let peripherals = Peripherals::take().expect("the peripherals are taken once");
     let sysloop = EspSystemEventLoop::take()?;
@@ -78,16 +82,26 @@ fn main() -> Result<(), EspError> {
     }
     let mut state = manager.state();
     log::info!("wifi: {state:?}");
+    let mut sntp: Option<Result<EspSntp<'static>, EspError>> = None;
     loop {
         std::thread::sleep(WIFI_TICK);
         manager.tick(now_ms(), &mut radio);
         let healthy = is_healthy(manager.state());
         ota::apply(&ota, validation.tick(now_ms(), healthy));
+        // SNTP starts once, with the first station connection. It stops when the handle drops.
+        if sntp.is_none() && manager.state() == WifiState::Connected {
+            let started = start_sntp();
+            if let Err(error) = &started {
+                log::warn!("sntp: not started: {error}");
+            }
+            sntp = Some(started);
+        }
         // "forget wifi" deletes the credentials. The restart then makes the hotspot.
-        let forgot_wifi = engine
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take_restart_request();
+        let forgot_wifi = {
+            let mut engine = engine.lock().unwrap_or_else(PoisonError::into_inner);
+            engine.apply_wall_clock(&SystemClock);
+            engine.take_restart_request()
+        };
         if ota::restart_requested() || forgot_wifi {
             log::info!("restart: new firmware or forgotten Wi-Fi");
             std::thread::sleep(RESTART_DELAY);

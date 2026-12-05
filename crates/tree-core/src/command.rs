@@ -11,6 +11,7 @@ use crate::order::ColorOrder;
 use crate::playlist::MAX_AUTO_SECONDS;
 use crate::ports::StoreError;
 use crate::scan::{MAX_SLOT_MS, MIN_SLOT_MS};
+use crate::schedule::{Schedule, parse_time};
 use crate::snake::Dir;
 
 /// The two colour slots of an effect.
@@ -48,6 +49,8 @@ pub enum Command {
     Current(u16),
     /// Turn the captive portal of the hotspot on or off.
     Captive(bool),
+    /// Set the daily schedule, or delete it with `None`.
+    Schedule(Option<Schedule>),
     /// Delete the saved map. The tree uses the computed spiral.
     ForgetMap,
     /// Delete the saved Wi-Fi data. The tree restarts and makes the hotspot.
@@ -93,6 +96,10 @@ pub enum ParseError {
     UnknownGame,
     /// The word after `game snake` is not `start`, `stop`, `left`, `right`, `up` or `down`.
     UnknownGameAction,
+    /// The word after `schedule` is not `on` or `clear`, or the word after the first time is not `off`.
+    UnknownScheduleAction,
+    /// A time is not `hh:mm` (00:00 to 23:59), or the two times are the same.
+    BadTime,
     /// The engine could not save the change in the store.
     StoreFailed,
 }
@@ -131,6 +138,13 @@ fn parse_args(name: &str, words: &mut Words) -> Result<Command, ParseError> {
         "scan" => parse_scan(words),
         "forget" => parse_forget(words),
         "game" => parse_game(words),
+        _ => parse_more(name, words),
+    }
+}
+
+fn parse_more(name: &str, words: &mut Words) -> Result<Command, ParseError> {
+    match name {
+        "schedule" => parse_schedule(words),
         _ => parse_with_arg(name, words),
     }
 }
@@ -247,6 +261,30 @@ fn parse_forget(words: &mut Words) -> Result<Command, ParseError> {
     }
 }
 
+/// Parse the words after `schedule`: `clear`, or `on <hh:mm> off <hh:mm>`.
+fn parse_schedule(words: &mut Words) -> Result<Command, ParseError> {
+    match next_word(words)? {
+        "clear" => Ok(Command::Schedule(None)),
+        "on" => parse_window(words),
+        _ => Err(ParseError::UnknownScheduleAction),
+    }
+}
+
+fn next_time(words: &mut Words) -> Result<u16, ParseError> {
+    parse_time(next_word(words)?).ok_or(ParseError::BadTime)
+}
+
+/// Parse `<hh:mm> off <hh:mm>`.
+fn parse_window(words: &mut Words) -> Result<Command, ParseError> {
+    let on = next_time(words)?;
+    if next_word(words)? != "off" {
+        return Err(ParseError::UnknownScheduleAction);
+    }
+    let off = next_time(words)?;
+    let schedule = Schedule::new(on, off).ok_or(ParseError::BadTime)?;
+    Ok(Command::Schedule(Some(schedule)))
+}
+
 /// Parse the words after `game`: `snake` and an action.
 fn parse_game(words: &mut Words) -> Result<Command, ParseError> {
     if next_word(words)? != "snake" {
@@ -328,6 +366,39 @@ mod tests {
         assert_eq!(parse("auto 30"), Ok(Command::Auto(Some(30))));
         assert_eq!(parse("auto 1"), Ok(Command::Auto(Some(1))));
         assert_eq!(parse("auto 3600"), Ok(Command::Auto(Some(3600))));
+    }
+
+    #[test]
+    fn schedule_commands() {
+        let window = |on, off| Ok(Command::Schedule(Schedule::new(on, off)));
+        assert_eq!(parse("schedule clear"), Ok(Command::Schedule(None)));
+        assert_eq!(parse("schedule on 18:00 off 23:30"), window(1080, 1410));
+        assert_eq!(parse("schedule on 22:00 off 6:05"), window(1320, 365));
+        assert_eq!(parse("schedule on 0:00 off 23:59"), window(0, 1439));
+    }
+
+    #[test]
+    fn schedule_errors() {
+        let cases = [
+            ("schedule", ParseError::MissingArgument),
+            ("schedule now", ParseError::UnknownScheduleAction),
+            ("schedule off 18:00", ParseError::UnknownScheduleAction),
+            ("schedule on", ParseError::MissingArgument),
+            ("schedule on 18:00", ParseError::MissingArgument),
+            ("schedule on 18:00 off", ParseError::MissingArgument),
+            (
+                "schedule on 18:00 on 20:00",
+                ParseError::UnknownScheduleAction,
+            ),
+            ("schedule on 1800 off 20:00", ParseError::BadTime),
+            ("schedule on 18:00 off 24:00", ParseError::BadTime),
+            ("schedule on 18:00 off 18:00", ParseError::BadTime),
+            ("schedule clear now", ParseError::ExtraArgument),
+            ("schedule on 18:00 off 20:00 x", ParseError::ExtraArgument),
+        ];
+        for (line, error) in cases {
+            assert_eq!(parse(line), Err(error), "line {line:?}");
+        }
     }
 
     #[test]

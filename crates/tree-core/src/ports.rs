@@ -40,6 +40,13 @@ pub trait KvStore {
     fn remove(&mut self, key: &str) -> Result<(), StoreError>;
 }
 
+/// The wall clock: the local time of day. The firmware sets it with SNTP.
+pub trait WallClock {
+    /// Return the minutes after local midnight (0 to 1439). Return `None` when
+    /// the clock has no time source.
+    fn minute_of_day(&self) -> Option<u16>;
+}
+
 /// A clock. The caller reads it and passes the time to `Engine::tick`.
 pub trait Clock {
     /// Return the milliseconds since the start of the controller.

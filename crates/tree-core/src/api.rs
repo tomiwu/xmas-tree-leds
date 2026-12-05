@@ -259,7 +259,8 @@ fn write_state(
         w,
         concat!(
             r#"{{"on":{},"effect":"{}","brightness":{},"speed":{},"#,
-            r#""color_a":"{}","color_b":"{}","scanning":{},"game":"{}","score":{},"effects":["#
+            r#""color_a":"{}","color_b":"{}","scanning":{},"game":"{}","score":{},"#,
+            r#""schedule":"{}","effects":["#
         ),
         status.on,
         status.effect,
@@ -270,6 +271,7 @@ fn write_state(
         status.scanning,
         status.game,
         status.score,
+        status.schedule,
     )?;
     write_effects(w)?;
     write!(
@@ -571,7 +573,7 @@ mod tests {
             concat!(
                 r#"{{"on":true,"effect":"{}","brightness":100,"speed":25,"#,
                 r#""color_a":"ffffff","color_b":"000000","scanning":false,"#,
-                r#""game":"off","score":0,"#,
+                r#""game":"off","score":0,"schedule":"none","#,
                 r#""effects":[{}],"pixels":3,"order":"rgb","data_khz":800,"#,
                 r#""current_ma":2000,"time_ms":0}}"#
             ),
@@ -598,6 +600,21 @@ mod tests {
                 .contains(r#""game":"off""#)
         );
         assert_eq!(post(&mut engine, "game snake jump").0, 400);
+    }
+
+    #[test]
+    fn the_state_shows_the_schedule() {
+        let mut engine = engine();
+        let (status, body) = post(&mut engine, "schedule on 18:00 off 23:30");
+        assert_eq!(status, 200);
+        assert!(body.contains(r#""schedule":"18:00-23:30/no-time""#));
+        let (status, body) = post(&mut engine, "schedule on 25:00 off 23:30");
+        assert_eq!((status, body.as_str()), (400, r#"{"error":"BadTime"}"#));
+        assert!(
+            post(&mut engine, "schedule clear")
+                .1
+                .contains(r#""schedule":"none""#)
+        );
     }
 
     #[test]

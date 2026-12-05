@@ -9,7 +9,8 @@ use crate::config::DataSpeed;
 use crate::frame::Frame;
 use crate::net::{Credentials, WifiControl};
 use crate::order::ColorOrder;
-use crate::ports::{Clock, KvStore, PixelSink, StoreError, WireSink};
+use crate::ports::{Clock, KvStore, PixelSink, StoreError, WallClock, WireSink};
+use crate::schedule::MINUTES_PER_DAY;
 
 /// A pixel sink that records all frames.
 #[derive(Debug, Default)]
@@ -81,6 +82,38 @@ impl Clock for FakeClock {
     }
 }
 
+/// A wall clock that the test sets by hand. It counts minutes since the start
+/// of day 0. It has no time until `set` is called.
+#[derive(Debug, Default)]
+pub struct FakeWallClock {
+    minutes: Cell<Option<u32>>,
+}
+
+impl FakeWallClock {
+    /// Set the time to `minute` (minutes after midnight) on day 0.
+    pub fn set(&self, minute: u16) {
+        self.minutes.set(Some(u32::from(minute)));
+    }
+
+    /// Lose the time source.
+    pub fn clear(&self) {
+        self.minutes.set(None);
+    }
+
+    /// Move the time forward. A day change keeps the minute of the day.
+    pub fn advance_minutes(&self, minutes: u32) {
+        self.minutes
+            .set(self.minutes.get().map(|now| now + minutes));
+    }
+}
+
+impl WallClock for FakeWallClock {
+    fn minute_of_day(&self) -> Option<u16> {
+        let minutes = self.minutes.get()? % u32::from(MINUTES_PER_DAY);
+        u16::try_from(minutes).ok()
+    }
+}
+
 /// One call to a `FakeWifi`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WifiCall {
@@ -144,6 +177,19 @@ mod tests {
         clock.advance(40);
         clock.advance(2);
         assert_eq!(clock.now_ms(), 42);
+    }
+
+    #[test]
+    fn wall_clock_wraps_at_midnight() {
+        let clock = FakeWallClock::default();
+        assert_eq!(clock.minute_of_day(), None);
+        clock.advance_minutes(5);
+        assert_eq!(clock.minute_of_day(), None);
+        clock.set(1439);
+        clock.advance_minutes(2);
+        assert_eq!(clock.minute_of_day(), Some(1));
+        clock.clear();
+        assert_eq!(clock.minute_of_day(), None);
     }
 
     #[test]

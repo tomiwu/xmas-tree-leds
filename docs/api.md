@@ -48,6 +48,22 @@ The token is plain text on the network (HTTP, not HTTPS). Use it on a trusted Wi
 
 `POST /api/cmd` also takes these commands: `pixels <n>`, `order <name>`, `data <khz>`, `current <ma>`, `captive on|off`, `forget map` and `forget wifi`. The state has the fields `order`, `data_khz` and `current_ma`. See [move.md](move.md) for the ranges and the steps.
 
+## Schedule commands
+
+The tree can turn on and off at fixed times each day. `POST /api/cmd` takes these commands:
+
+- `schedule on <hh:mm> off <hh:mm>` sets the schedule. The tree turns on at the first time and off at the second time. When the second time is before the first, the window crosses midnight. The two times must differ.
+- `schedule clear` deletes the schedule.
+
+Rules:
+
+- The firmware saves the schedule in flash.
+- The time zone is Europe/Warsaw (`CET-1CEST,M3.5.0,M10.5.0/3`).
+- The time comes from SNTP. SNTP starts when the tree joins the home Wi-Fi. The hotspot has no internet, thus a tree that never joined the home Wi-Fi has no time.
+- Without a time, the tree does not use the schedule. The state has the field `schedule` with the value `<on>-<off>/no-time`. With a time, the value is `<on>-<off>`. With no schedule, the value is `none`. The text of the command `status` has the same value after `schedule=`.
+- The schedule changes the power state only at the on time and at the off time. A command `on` or `off` between the two times stays active until the next change.
+- After a restart or a new schedule, the tree takes the state of the schedule at the first reading with a time.
+
 ## Game commands
 
 The tree can play Snake. `POST /api/cmd` takes these commands: `game snake start`, `game snake left`, `game snake right`, `game snake up`, `game snake down` and `game snake stop`.

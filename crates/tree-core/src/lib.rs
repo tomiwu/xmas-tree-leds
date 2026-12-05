@@ -26,6 +26,7 @@ pub mod playlist;
 pub mod ports;
 pub mod power;
 pub mod scan;
+pub mod schedule;
 pub mod snake;
 pub mod spiral;
 pub mod storage;
@@ -59,9 +60,13 @@ pub use ota::{
     UpdateState, VALID_WINDOW_MS, Validation, is_healthy, receive,
 };
 pub use playlist::{MAX_AUTO_SECONDS, Playlist};
-pub use ports::{Clock, KvStore, PixelSink, StoreError, WireSink};
+pub use ports::{Clock, KvStore, PixelSink, StoreError, WallClock, WireSink};
 pub use power::{SOFT_START_MS, effective_percent, estimate_ma, limit_power, soft_start_percent};
 pub use scan::{Scan, ScanPhase};
+pub use schedule::{
+    MINUTES_PER_DAY, SCHEDULE_KEY, SCHEDULE_LEN, Schedule, ScheduleStatus, TIME_ZONE,
+    load_schedule, minute_of_day, parse_time, save_schedule,
+};
 pub use snake::{Dir, Snake};
 pub use spiral::{MAX_LENGTH, MAX_TURNS, Positions, SpiralError, SpiralParams, spiral_positions};
 pub use storage::{
