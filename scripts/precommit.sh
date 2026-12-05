@@ -23,6 +23,7 @@ require_cargo_subcommand() {
 require_tool cargo
 require_tool rustfmt
 require_tool gzip
+require_tool node
 require_tool cargo-crap
 require_tool wasm-bindgen
 require_cargo_subcommand clippy
@@ -43,6 +44,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 
 echo "==> 3/8 test"
 cargo test --workspace
+node --test web/app.test.mjs
 
 echo "==> 4/8 coverage"
 cargo llvm-cov --package tree-core --package tree-mapping --fail-under-lines 85

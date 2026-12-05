@@ -7,7 +7,7 @@ mod pins;
 mod pixels;
 mod wifi;
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use esp_idf_svc::eventloop::EspSystemEventLoop;
@@ -78,8 +78,13 @@ fn main() -> Result<(), EspError> {
         manager.tick(now_ms(), &mut radio);
         let healthy = is_healthy(manager.state());
         ota::apply(&ota, validation.tick(now_ms(), healthy));
-        if ota::restart_requested() {
-            log::info!("ota: restart with the new firmware");
+        // "forget wifi" deletes the credentials. The restart then makes the hotspot.
+        let forgot_wifi = engine
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take_restart_request();
+        if ota::restart_requested() || forgot_wifi {
+            log::info!("restart: new firmware or forgotten Wi-Fi");
             std::thread::sleep(RESTART_DELAY);
             esp_idf_svc::hal::reset::restart();
         }

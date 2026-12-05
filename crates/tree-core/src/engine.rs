@@ -15,6 +15,8 @@ use crate::power::{effective_percent, limit_power};
 use crate::scan::{Scan, ScanPhase, fill_frame};
 use crate::storage::{CONFIG_LEN, decode_config, encode_config};
 
+mod settings;
+
 /// The key of the saved `Config` in the `KvStore`.
 pub const CONFIG_KEY: &str = "config";
 
@@ -138,6 +140,7 @@ pub struct Engine<S: PixelSink, K: KvStore> {
     playlist: Playlist,
     auth: Auth,
     now_ms: u64,
+    restart_pending: bool,
 }
 
 impl<S: PixelSink, K: KvStore> Engine<S, K> {
@@ -162,6 +165,7 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
             playlist: Playlist::default(),
             auth,
             now_ms: 0,
+            restart_pending: false,
         };
         engine
             .positions
@@ -305,6 +309,9 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
     fn apply(&mut self, command: Command) -> Result<(), ParseError> {
         if let Command::Effect(name) = command {
             return self.set_effect(name);
+        }
+        if let Some(result) = self.apply_setting(command) {
+            return result;
         }
         self.apply_value(command);
         Ok(())

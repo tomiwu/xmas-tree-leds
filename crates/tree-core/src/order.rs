@@ -34,7 +34,21 @@ const ORDERS: [ColorOrder; 6] = [
     ColorOrder::Bgr,
 ];
 
+/// The names of the orders. The position in this array is the stored index.
+const NAMES: [&str; 6] = ["rgb", "rbg", "grb", "gbr", "brg", "bgr"];
+
 impl ColorOrder {
+    /// Return the order for a lower case name such as `grb`, or `None` when the name is not known.
+    pub fn from_name(name: &str) -> Option<Self> {
+        let index = NAMES.iter().position(|n| *n == name)?;
+        ORDERS.get(index).copied()
+    }
+
+    /// Return the lower case name of the order.
+    pub fn name(self) -> &'static str {
+        NAMES[self as usize]
+    }
+
     /// Return the order for a stored index, or `None` when the index is not valid.
     pub fn from_index(index: u8) -> Option<Self> {
         ORDERS.get(usize::from(index)).copied()
@@ -102,6 +116,16 @@ mod tests {
             assert_eq!(ColorOrder::from_index(i as u8), Some(*order));
         }
         assert_eq!(ColorOrder::from_index(6), None);
+    }
+
+    #[test]
+    fn names_round_trip_and_bad_names_are_rejected() {
+        for order in ORDERS {
+            assert_eq!(ColorOrder::from_name(order.name()), Some(order));
+        }
+        assert_eq!(ColorOrder::Grb.name(), "grb");
+        assert_eq!(ColorOrder::from_name("GRB"), None);
+        assert_eq!(ColorOrder::from_name(""), None);
     }
 
     #[test]

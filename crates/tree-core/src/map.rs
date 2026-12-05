@@ -174,6 +174,26 @@ mod tests {
         assert_eq!(parse_map(&long, 5), Err(MapError::TooLong));
     }
 
+    /// The record that `web/app.js` makes from a map file. `web/app.test.mjs` has the same bytes.
+    const PAGE_RECORD: [u8; 20] = [
+        0xd0, 0x01, 0x02, 0x00, 0x01, 0x00, 0xfe, 0xff, 0x03, 0x00, 0x2c, 0x01, 0x70, 0xfe, 0xf4,
+        0x01, 0xf9, 0x8c, 0xd6, 0xec,
+    ];
+
+    #[test]
+    fn a_record_from_the_page_is_accepted() {
+        let positions = parse_map(&PAGE_RECORD, 2).unwrap();
+        assert_eq!(positions[0], PixelPos::new(1, -2, 3));
+        assert_eq!(positions[1], PixelPos::new(300, -400, 500));
+        assert_eq!(record_of(&positions), PAGE_RECORD);
+    }
+
+    fn record_of(positions: &[PixelPos]) -> Vec<u8> {
+        let mut buf = std::vec![0u8; positions_len(positions.len())];
+        encode_positions(positions, &mut buf).unwrap();
+        buf
+    }
+
     #[test]
     fn the_largest_map_fits_in_4_kb() {
         assert!(positions_len(681) <= MAP_MAX);

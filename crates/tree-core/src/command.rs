@@ -4,8 +4,12 @@ use core::num::{IntErrorKind, ParseIntError};
 use core::str::SplitWhitespace;
 
 use crate::color::Rgb;
+use crate::config::{CURRENT_MAX_MA, CURRENT_MIN_MA, DataSpeed};
 use crate::effect::find_effect;
+use crate::frame::MAX_PIXELS;
+use crate::order::ColorOrder;
 use crate::playlist::MAX_AUTO_SECONDS;
+use crate::ports::StoreError;
 use crate::scan::{MAX_SLOT_MS, MIN_SLOT_MS};
 
 /// The two colour slots of an effect.
@@ -33,6 +37,18 @@ pub enum Command {
     ScanStop,
     /// Change the effect every N seconds. `None` stops the playlist.
     Auto(Option<u16>),
+    /// Set the number of pixels (1 to `MAX_PIXELS`). A new number deletes the saved map.
+    Pixels(u16),
+    /// Set the colour order of the pixel chips.
+    Order(ColorOrder),
+    /// Set the data speed of the pixel chips.
+    Data(DataSpeed),
+    /// Set the current limit in milliamperes.
+    Current(u16),
+    /// Delete the saved map. The tree uses the computed spiral.
+    ForgetMap,
+    /// Delete the saved Wi-Fi data. The tree restarts and makes the hotspot.
+    ForgetWifi,
 }
 
 /// An error from the parser.
@@ -58,6 +74,18 @@ pub enum ParseError {
     BadColor,
     /// The word after `scan` is not `start` or `stop`.
     UnknownScanAction,
+    /// The colour order is not one of the six names, for example `grb`.
+    UnknownOrder,
+    /// The word after `forget` is not `map` or `wifi`.
+    UnknownForgetTarget,
+    /// The engine could not save the change in the store.
+    StoreFailed,
+}
+
+impl From<StoreError> for ParseError {
+    fn from(_: StoreError) -> Self {
+        Self::StoreFailed
+    }
 }
 
 type Words<'a> = SplitWhitespace<'a>;
@@ -86,6 +114,7 @@ fn parse_args(name: &str, words: &mut Words) -> Result<Command, ParseError> {
     match name {
         "color" => parse_color(words),
         "scan" => parse_scan(words),
+        "forget" => parse_forget(words),
         _ => parse_with_arg(name, words),
     }
 }
@@ -99,6 +128,17 @@ fn arg_parser(name: &str) -> Option<ArgParser> {
         "brightness" => Some(|w| parse_percent(w).map(Command::Brightness)),
         "speed" => Some(|w| parse_percent(w).map(Command::Speed)),
         "auto" => Some(parse_auto),
+        _ => setting_parser(name),
+    }
+}
+
+/// Return the parser for a setting command that has exactly one argument.
+fn setting_parser(name: &str) -> Option<ArgParser> {
+    match name {
+        "pixels" => Some(|w| parse_in(w, 1, MAX_PIXELS as u16).map(Command::Pixels)),
+        "current" => Some(|w| parse_in(w, CURRENT_MIN_MA, CURRENT_MAX_MA).map(Command::Current)),
+        "order" => Some(parse_order),
+        "data" => Some(parse_data),
         _ => None,
     }
 }
@@ -144,6 +184,35 @@ fn parse_auto(word: &str) -> Result<Command, ParseError> {
         .filter(|v| (1..=MAX_AUTO_SECONDS).contains(v))
         .map(|seconds| Command::Auto(Some(seconds)))
         .ok_or(ParseError::OutOfRange)
+}
+
+/// Parse a whole number from `min` to `max`.
+fn parse_in(word: &str, min: u16, max: u16) -> Result<u16, ParseError> {
+    let value: u32 = word.parse().map_err(number_error)?;
+    u16::try_from(value)
+        .ok()
+        .filter(|v| (min..=max).contains(v))
+        .ok_or(ParseError::OutOfRange)
+}
+
+fn parse_order(word: &str) -> Result<Command, ParseError> {
+    let order = ColorOrder::from_name(word).ok_or(ParseError::UnknownOrder)?;
+    Ok(Command::Order(order))
+}
+
+/// Parse the data speed in kilohertz: 800 or 400.
+fn parse_data(word: &str) -> Result<Command, ParseError> {
+    let khz = parse_in(word, 0, u16::MAX)?;
+    let speed = DataSpeed::from_khz(khz).ok_or(ParseError::OutOfRange)?;
+    Ok(Command::Data(speed))
+}
+
+fn parse_forget(words: &mut Words) -> Result<Command, ParseError> {
+    match next_word(words)? {
+        "map" => Ok(Command::ForgetMap),
+        "wifi" => Ok(Command::ForgetWifi),
+        _ => Err(ParseError::UnknownForgetTarget),
+    }
 }
 
 fn parse_color(words: &mut Words) -> Result<Command, ParseError> {
@@ -209,6 +278,42 @@ mod tests {
         assert_eq!(parse("auto 30"), Ok(Command::Auto(Some(30))));
         assert_eq!(parse("auto 1"), Ok(Command::Auto(Some(1))));
         assert_eq!(parse("auto 3600"), Ok(Command::Auto(Some(3600))));
+    }
+
+    #[test]
+    fn setting_commands() {
+        assert_eq!(parse("pixels 1"), Ok(Command::Pixels(1)));
+        assert_eq!(parse("pixels 1024"), Ok(Command::Pixels(1024)));
+        assert_eq!(parse("order grb"), Ok(Command::Order(ColorOrder::Grb)));
+        assert_eq!(parse("data 800"), Ok(Command::Data(DataSpeed::Khz800)));
+        assert_eq!(parse("data 400"), Ok(Command::Data(DataSpeed::Khz400)));
+        assert_eq!(parse("current 100"), Ok(Command::Current(100)));
+        assert_eq!(parse("current 60000"), Ok(Command::Current(60_000)));
+        assert_eq!(parse("forget map"), Ok(Command::ForgetMap));
+        assert_eq!(parse("forget wifi"), Ok(Command::ForgetWifi));
+    }
+
+    #[test]
+    fn setting_errors() {
+        let cases = [
+            ("pixels", ParseError::MissingArgument),
+            ("pixels 0", ParseError::OutOfRange),
+            ("pixels 1025", ParseError::OutOfRange),
+            ("pixels many", ParseError::BadNumber),
+            ("order", ParseError::MissingArgument),
+            ("order xyz", ParseError::UnknownOrder),
+            ("data 500", ParseError::OutOfRange),
+            ("data fast", ParseError::BadNumber),
+            ("current 99", ParseError::OutOfRange),
+            ("current 60001", ParseError::OutOfRange),
+            ("current 99999999999", ParseError::OutOfRange),
+            ("forget", ParseError::MissingArgument),
+            ("forget all", ParseError::UnknownForgetTarget),
+            ("forget map now", ParseError::ExtraArgument),
+        ];
+        for (line, error) in cases {
+            assert_eq!(parse(line), Err(error), "line {line:?}");
+        }
     }
 
     #[test]

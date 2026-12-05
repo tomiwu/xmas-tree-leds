@@ -22,6 +22,7 @@ use core::fmt::{self, Write};
 
 use crate::auth::{AuthError, Authorization, Decision};
 use crate::command::ParseError;
+use crate::config::Config;
 use crate::effect::EFFECTS;
 use crate::engine::{Engine, Reply, Status, hex};
 use crate::map::{MAP_MAX, MapError};
@@ -249,6 +250,7 @@ fn write_effects(w: &mut impl fmt::Write) -> fmt::Result {
 fn write_state(
     w: &mut impl fmt::Write,
     status: &Status,
+    config: &Config,
     pixels: usize,
     now_ms: u64,
 ) -> fmt::Result {
@@ -267,13 +269,20 @@ fn write_state(
         status.scanning,
     )?;
     write_effects(w)?;
-    write!(w, r#"],"pixels":{pixels},"time_ms":{now_ms}}}"#)
+    write!(
+        w,
+        r#"],"pixels":{pixels},"order":"{}","data_khz":{},"current_ma":{},"time_ms":{now_ms}}}"#,
+        config.color_order.name(),
+        config.data_speed.khz(),
+        config.current_limit_ma,
+    )
 }
 
 fn state<'a, S: PixelSink, K: KvStore>(engine: &Engine<S, K>, out: &'a mut Buffer) -> Response<'a> {
     let written = write_state(
         out,
         &engine.status(),
+        engine.config(),
         engine.frame().pixels().len(),
         engine.now_ms(),
     );
@@ -308,9 +317,15 @@ fn map_delete<S: PixelSink, K: KvStore>(engine: &mut Engine<S, K>) -> Response<'
     }
 }
 
+/// A command that is wrong gives 400. A change that the store cannot save gives 500.
 fn bad_command(error: ParseError, out: &mut Buffer) -> Response<'_> {
+    let status = if error == ParseError::StoreFailed {
+        500
+    } else {
+        400
+    };
     let written = write!(out, r#"{{"error":"{error:?}"}}"#);
-    reply(400, JSON, written, out)
+    reply(status, JSON, written, out)
 }
 
 /// Return the command line. A long body or a body that is not UTF-8 gives `None`.
@@ -542,7 +557,8 @@ mod tests {
             concat!(
                 r#"{{"on":true,"effect":"{}","brightness":100,"speed":25,"#,
                 r#""color_a":"ffffff","color_b":"000000","scanning":false,"#,
-                r#""effects":[{}],"pixels":3,"time_ms":0}}"#
+                r#""effects":[{}],"pixels":3,"order":"rgb","data_khz":800,"#,
+                r#""current_ma":2000,"time_ms":0}}"#
             ),
             EFFECTS[0].name,
             names.join(","),
@@ -560,6 +576,27 @@ mod tests {
         assert!(post(&mut engine, "off").1.contains(r#""on":false"#));
         assert!(post(&mut engine, "status").1.contains(r#""on":false"#));
         assert!(get(&mut engine, "/api/state").2.contains(r#""on":false"#));
+    }
+
+    #[test]
+    fn setting_commands_change_the_state() {
+        let mut engine = engine();
+        let (status, body) = post(&mut engine, "pixels 7");
+        assert_eq!(status, 200);
+        assert!(body.contains(r#""pixels":7"#));
+        for line in ["order bgr", "data 400", "current 3000"] {
+            post(&mut engine, line);
+        }
+        let (_, _, body) = get(&mut engine, "/api/state");
+        assert!(body.contains(r#""order":"bgr","data_khz":400,"current_ma":3000"#));
+    }
+
+    #[test]
+    fn a_setting_that_does_not_save_gives_500() {
+        let mut engine = engine();
+        engine.store_mut().fail = true;
+        let (status, body) = post(&mut engine, "order grb");
+        assert_eq!((status, body.as_str()), (500, r#"{"error":"StoreFailed"}"#));
     }
 
     #[test]
@@ -791,7 +828,7 @@ mod tests {
     #[test]
     fn write_errors_are_returned() {
         let status = engine().status();
-        assert!(write_state(&mut Failing, &status, 3, 0).is_err());
+        assert!(write_state(&mut Failing, &status, &Config::default(), 3, 0).is_err());
         assert!(write_effects(&mut Failing).is_err());
     }
 

@@ -50,7 +50,8 @@
 
       <form id="pixels-form">
         <h2>Pixels</h2>
-        <label>Count <input id="pixel-count" type="number" min="1" max="1024" inputmode="numeric" required></label>
+        <label>Count (1 to 1024) <input id="pixel-count" type="number" min="1" max="1024" inputmode="numeric" required></label>
+        <p>A new count deletes the saved map.</p>
         <button type="submit">Save count</button>
       </form>
 
@@ -64,6 +65,32 @@
         </label>
         <button type="submit">Save order</button>
       </form>
+
+      <form id="data-form">
+        <h2>Data speed</h2>
+        <label>kHz
+          <select id="data"><option>800</option><option>400</option></select>
+        </label>
+        <button type="submit">Save speed</button>
+      </form>
+
+      <form id="current-form">
+        <h2>Current limit</h2>
+        <label>mA (100 to 60000) <input id="current" type="number" min="100" max="60000" inputmode="numeric" required></label>
+        <button type="submit">Save limit</button>
+      </form>
+
+      <div id="move">
+        <h2>Map and Wi-Fi</h2>
+        <button id="export-map" type="button">Export map (JSON)</button>
+        <form id="import-form">
+          <label>Map file <input id="map-file" type="file" accept=".json,application/json" required></label>
+          <button type="submit">Import map</button>
+        </form>
+        <button id="forget-map" type="button">Forget map</button>
+        <button id="forget-wifi" type="button">Forget Wi-Fi</button>
+        <p id="map-out" role="status"></p>
+      </div>
 
       <form id="token-form">
         <h2>API token</h2>

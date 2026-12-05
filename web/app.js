@@ -5,6 +5,7 @@ const POLL_MS = 3000;
 /** Keep an error on the screen for this time. The next poll does not hide it at once. */
 const ERROR_HOLD_MS = 6000;
 let errorUntil = 0;
+let pixelCount = 0;
 
 const TOKEN_NAME = "choinka-token";
 
@@ -84,6 +85,10 @@ function showSettings(state) {
   setValue("color-a", "#" + state.color_a);
   setValue("color-b", "#" + state.color_b);
   setValue("pixel-count", state.pixels);
+  setValue("order", state.order);
+  setValue("data", state.data_khz);
+  setValue("current", state.current_ma);
+  pixelCount = state.pixels;
 }
 
 function show(state) {
@@ -159,8 +164,6 @@ function clearPassword() {
   $("password").value = "";
 }
 
-function noop() {}
-
 const OTA_RESTART_MS = 15000;
 const OTA_POLL_MS = 2000;
 
@@ -232,6 +235,159 @@ function onUseToken() {
   $("token-out").textContent = "This browser uses the token.";
 }
 
+const MAP_FORMAT = "choinka-map";
+const MAP_MAGIC = 0xd0;
+const MAP_VERSION = 1;
+const I16_MIN = -32768;
+const I16_MAX = 32767;
+const RECORD_FRAME = 8;
+const POSITION_BYTES = 6;
+
+/** Return the CRC-32 (IEEE) of the bytes. The tree uses the same CRC. */
+function crc32(bytes) {
+  let crc = 0xffffffff;
+  for (const byte of bytes) {
+    crc ^= byte;
+    for (let i = 0; i < 8; i++) {
+      crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1));
+    }
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+/** Return the JSON text of the map record that `GET /api/map` gives. Positions are in mm. */
+function mapToJson(buffer) {
+  const view = new DataView(buffer);
+  const count = buffer.byteLength >= RECORD_FRAME ? view.getUint16(2, true) : -1;
+  if (count < 0 || view.getUint8(0) !== MAP_MAGIC || buffer.byteLength !== RECORD_FRAME + count * POSITION_BYTES) {
+    throw new Error("The tree sent a map that is not valid.");
+  }
+  const positions = [];
+  for (let i = 0; i < count; i++) {
+    const at = 4 + i * POSITION_BYTES;
+    positions.push([view.getInt16(at, true), view.getInt16(at + 2, true), view.getInt16(at + 4, true)]);
+  }
+  return JSON.stringify({ format: MAP_FORMAT, version: MAP_VERSION, unit: "mm", pixels: count, positions });
+}
+
+/** Return the list of positions in the text of a map file. */
+function readMapFile(text) {
+  let file = null;
+  try {
+    file = JSON.parse(text);
+  } catch (error) {
+    throw new Error("The file is not JSON.");
+  }
+  if (!file || file.format !== MAP_FORMAT || file.version !== MAP_VERSION || !Array.isArray(file.positions)) {
+    throw new Error("The file is not a Choinka map.");
+  }
+  return file.positions;
+}
+
+function checkPosition(position, index) {
+  const good = (v) => Number.isInteger(v) && v >= I16_MIN && v <= I16_MAX;
+  if (!Array.isArray(position) || position.length !== 3 || !position.every(good)) {
+    throw new Error("Position " + (index + 1) + " is not valid.");
+  }
+}
+
+/** Return the map record for `POST /api/map`. Throw an Error when the file is not good. */
+function jsonToMap(text, pixels) {
+  const positions = readMapFile(text);
+  if (positions.length !== pixels) {
+    throw new Error("The file has " + positions.length + " positions. The tree has " + pixels + " pixels.");
+  }
+  positions.forEach(checkPosition);
+  const bytes = new Uint8Array(RECORD_FRAME + positions.length * POSITION_BYTES);
+  const view = new DataView(bytes.buffer);
+  view.setUint8(0, MAP_MAGIC);
+  view.setUint8(1, MAP_VERSION);
+  view.setUint16(2, positions.length, true);
+  positions.forEach((p, i) => p.forEach((v, k) => view.setInt16(4 + i * POSITION_BYTES + k * 2, v, true)));
+  view.setUint32(bytes.length - 4, crc32(bytes.subarray(0, bytes.length - 4)), true);
+  return bytes;
+}
+
+function download(name, text) {
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(new Blob([text], { type: "application/json" }));
+  link.download = name;
+  link.click();
+  URL.revokeObjectURL(link.href);
+}
+
+function say(id, text) {
+  $(id).textContent = text;
+}
+
+/** Return the map record from the tree. An answer with an error status throws an Error. */
+async function fetchMap() {
+  const reply = await fetch("/api/map");
+  if (!reply.ok) {
+    const data = await reply.json().catch(() => ({}));
+    throw new Error(data.error || "error " + reply.status);
+  }
+  return reply.arrayBuffer();
+}
+
+function onExportMap() {
+  fetchMap()
+    .then((buffer) => download("choinka-map.json", mapToJson(buffer)))
+    .then(() => say("map-out", "The map is saved in a file."))
+    .catch((error) => say("map-out", "Export failed: " + error.message));
+}
+
+async function sendMap(bytes) {
+  const reply = await fetch("/api/map", { method: "POST", body: bytes, headers: authHeaders() });
+  const data = await reply.json();
+  if (!reply.ok) {
+    throw new Error(data.error || "error " + reply.status);
+  }
+}
+
+async function importMap(file) {
+  const bytes = jsonToMap(await file.text(), pixelCount);
+  if (confirm("Replace the map of the tree with the file " + file.name + "?")) {
+    await sendMap(bytes);
+    say("map-out", "The map is replaced.");
+  }
+}
+
+function onImportMap(event) {
+  event.preventDefault();
+  importMap($("map-file").files[0]).catch((error) => say("map-out", "Import failed: " + error.message));
+}
+
+/** Return a submit handler. It runs the command when the user agrees. */
+function onSetting(ask, build) {
+  return (event) => {
+    event.preventDefault();
+    if (confirm(ask())) {
+      command(build());
+    }
+  };
+}
+
+function askPixels() {
+  const count = $("pixel-count").value;
+  const warning = Number(count) === pixelCount ? "" : " The saved map is deleted. Map the tree again.";
+  return "Set the pixel count to " + count + "?" + warning;
+}
+
+function onForgetMap() {
+  if (confirm("Delete the map? The tree uses the computed spiral.")) {
+    command("forget map");
+  }
+}
+
+function onForgetWifi() {
+  if (!confirm("Forget the Wi-Fi? The tree restarts and makes the hotspot Choinka.")) {
+    return;
+  }
+  // `command` gives no state when the tree refuses the command.
+  command("forget wifi").then((state) => state && say("map-out", "The tree restarts. Join the Wi-Fi Choinka. Open the page at 192.168.4.1"));
+}
+
 function bind() {
   $("power").addEventListener("click", onPower);
   $("effects").addEventListener("click", onEffect);
@@ -242,8 +398,15 @@ function bind() {
     $("color-" + slot).addEventListener("change", onColor(slot));
   }
   $("wifi-form").addEventListener("submit", onSubmit(wifiLine, clearPassword));
-  $("pixels-form").addEventListener("submit", onSubmit(() => "pixels " + $("pixel-count").value, noop));
-  $("order-form").addEventListener("submit", onSubmit(() => "order " + $("order").value, noop));
+  $("pixels-form").addEventListener("submit", onSetting(askPixels, () => "pixels " + $("pixel-count").value));
+  for (const name of ["order", "data", "current"]) {
+    const ask = () => "Set " + name + " to " + $(name).value + "?";
+    $(name + "-form").addEventListener("submit", onSetting(ask, () => name + " " + $(name).value));
+  }
+  $("export-map").addEventListener("click", onExportMap);
+  $("import-form").addEventListener("submit", onImportMap);
+  $("forget-map").addEventListener("click", onForgetMap);
+  $("forget-wifi").addEventListener("click", onForgetWifi);
   $("ota-form").addEventListener("submit", onFirmware);
   $("token-form").addEventListener("submit", onToken);
   $("token-use").addEventListener("click", onUseToken);
