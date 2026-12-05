@@ -21,18 +21,18 @@ Each green run of the workflow `ci` on `main` also keeps these files as artifact
 To get the newest build, find the run id of the newest green run of `ci` on `main`. Then download the artifact for your chip:
 
 ```
-gh run list --workflow ci --branch main --status success --limit 1
+gh run list --workflow ci --branch main --event push --status success --limit 1
 gh run download <run id> -n choinka-esp32s3
 ```
 
-The same run has the ELF files `firmware-elf-esp32` and `firmware-elf-esp32s3`. The ELF file is the build with debug symbols. Use it to decode the addresses of a panic backtrace:
+The same run has the ELF files `firmware-elf-esp32` and `firmware-elf-esp32s3`. The ELF file has the symbols of the build. Use it to decode the addresses of a panic backtrace:
 
 ```
 gh run download <run id> -n firmware-elf-esp32s3
 xtensa-esp-elf-addr2line -pfiaC -e firmware <addresses>
 ```
 
-The tool `xtensa-esp-elf-addr2line` is part of the Xtensa toolchain that `espup` installs. Use the ELF file of the same run as the image on the board.
+The tool `xtensa-esp-elf-addr2line` is part of the Xtensa toolchain that `espup` installs. Use the ELF file of the same run as the image on the board. The release build has no line data for the Rust code. For a Rust frame, the tool shows the function name and `??` for the file and line.
 
 Use the file for your chip. The firmware refuses an OTA image for the other chip. A USB flash of the wrong image gives a boot loop. Recover it with section 5.
 
