@@ -64,5 +64,6 @@ scripts/check-links.test.sh
 scripts/check-links.sh
 scripts/check-image-size.test.sh
 scripts/package-release.test.sh
+scripts/ci-artifacts.test.sh
 
 echo "All checks passed."

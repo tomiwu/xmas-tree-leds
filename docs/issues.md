@@ -216,7 +216,7 @@ B5. Keep `Cargo.lock` and cache folders on bind mounts to save disk.
 
 ### 32. HARDWARE: first flash and device test
 - Labels: `hardware`, `needs-validation`, `priority: high`. Blocked by: 10, 11, 12, 31.
-- Tomasz does: flash the firmware (a CI artifact from the newest `main` build; see `docs/flashing.md` or issue 28 when ready). Test with 50 pixels: (1) the pixels light in the right order and the right colours; (2) hotspot `Choinka` appears; (3) the phone opens `http://choinka.local` and `http://192.168.4.1`; (4) all effects run; (5) the brightness cap works; (6) a power cycle keeps the settings. Send a video of the pixels and a screenshot of the page.
+- Tomasz does: flash the firmware (the artifact `choinka-esp32` or `choinka-esp32s3` of the newest green `ci` run on `main`; download it with `gh run download <run id> -n choinka-esp32s3`; see `docs/flashing.md`). The same run has the ELF artifacts `firmware-elf-esp32` and `firmware-elf-esp32s3`. Decode a panic backtrace with `xtensa-esp-elf-addr2line -pfiaC -e firmware <addresses>`. Test with 50 pixels: (1) the pixels light in the right order and the right colours; (2) hotspot `Choinka` appears; (3) the phone opens `http://choinka.local` and `http://192.168.4.1`; (4) all effects run; (5) the brightness cap works; (6) a power cycle keeps the settings. Send a video of the pixels and a screenshot of the page.
 - Done when: all 6 points pass, or the failing points are in new issues.
 
 ### 33. HARDWARE: hang the lights on the tree

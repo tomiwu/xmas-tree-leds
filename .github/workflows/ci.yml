@@ -68,6 +68,7 @@ jobs:
       - run: scripts/web-size.sh
       - run: scripts/check-image-size.test.sh
       - run: scripts/package-release.test.sh
+      - run: scripts/ci-artifacts.test.sh
 
   coverage:
     name: coverage
@@ -137,6 +138,28 @@ jobs:
       - uses: ./.github/actions/firmware
         with:
           chip: esp32
+      # Keep the flashable files of a build of `main`. A pull request only builds.
+      - name: Make the flashable image
+        if: github.event_name == 'push'
+        run: |
+          scripts/package-release.sh esp32 "dev-${GITHUB_SHA::7}" dist
+          size="$(stat -c %s dist/choinka-dev-*-esp32-merged.bin)"
+          test "$size" -eq 4194304 || { echo "merged image is $size bytes" >&2; exit 1; }
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push'
+        with:
+          name: choinka-esp32
+          path: dist/choinka-*.bin
+          if-no-files-found: error
+          retention-days: 30
+      # The ELF file decodes a panic backtrace. See docs/flashing.md.
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push'
+        with:
+          name: firmware-elf-esp32
+          path: firmware/target/xtensa-esp32-espidf/release/firmware
+          if-no-files-found: error
+          retention-days: 30
 
   firmware-esp32s3:
     name: firmware-esp32s3
@@ -146,3 +169,25 @@ jobs:
       - uses: ./.github/actions/firmware
         with:
           chip: esp32s3
+      # Keep the flashable files of a build of `main`. A pull request only builds.
+      - name: Make the flashable image
+        if: github.event_name == 'push'
+        run: |
+          scripts/package-release.sh esp32s3 "dev-${GITHUB_SHA::7}" dist
+          size="$(stat -c %s dist/choinka-dev-*-esp32s3-merged.bin)"
+          test "$size" -eq 4194304 || { echo "merged image is $size bytes" >&2; exit 1; }
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push'
+        with:
+          name: choinka-esp32s3
+          path: dist/choinka-*.bin
+          if-no-files-found: error
+          retention-days: 30
+      # The ELF file decodes a panic backtrace. See docs/flashing.md.
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push'
+        with:
+          name: firmware-elf-esp32s3
+          path: firmware/target/xtensa-esp32s3-espidf/release/firmware
+          if-no-files-found: error
+          retention-days: 30
