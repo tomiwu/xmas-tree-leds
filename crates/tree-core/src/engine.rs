@@ -14,8 +14,10 @@ use crate::playlist::Playlist;
 use crate::ports::{KvStore, PixelSink, StoreError};
 use crate::power::{effective_percent, limit_power};
 use crate::scan::{Scan, ScanPhase, fill_frame};
+use crate::schedule::{Schedule, ScheduleStatus, load_schedule};
 use crate::storage::{CONFIG_LEN, decode_config, encode_config};
 
+mod schedule;
 mod settings;
 
 /// The key of the saved `Config` in the `KvStore`.
@@ -53,6 +55,8 @@ pub struct Status {
     pub game: GamePhase,
     /// The score of the Snake game. It is 0 when no game runs.
     pub score: u16,
+    /// The daily schedule. It says when the tree has no time source.
+    pub schedule: ScheduleStatus,
 }
 
 fn on_off(flag: bool) -> &'static str {
@@ -85,7 +89,7 @@ impl fmt::Display for Status {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "power={} effect={} brightness={} speed={} a={} b={} auto={} scan={} game={} score={}",
+            "power={} effect={} brightness={} speed={} a={} b={} auto={} scan={} game={} score={} schedule={}",
             on_off(self.on),
             self.effect,
             self.brightness,
@@ -96,6 +100,7 @@ impl fmt::Display for Status {
             self.scan,
             self.game,
             self.score,
+            self.schedule,
         )
     }
 }
@@ -159,6 +164,12 @@ pub struct Engine<S: PixelSink, K: KvStore> {
     game: Game,
     playlist: Playlist,
     auth: Auth,
+    schedule: Option<Schedule>,
+    /// True when the last wall-clock reading had a time.
+    time_known: bool,
+    /// The state that the schedule asked for at the last reading. A new
+    /// reading changes `on` only when this state changes.
+    scheduled_on: Option<bool>,
     now_ms: u64,
     restart_pending: bool,
 }
@@ -169,6 +180,7 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
     pub fn new(sink: S, store: K, positions: &[PixelPos]) -> Self {
         let config = load_config(&store);
         let auth = Auth::load(&store);
+        let schedule = load_schedule(&store);
         let frame = Frame::new(usize::from(config.pixel_count)).unwrap_or_default();
         let mut engine = Self {
             sink,
@@ -185,6 +197,9 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
             game: Game::default(),
             playlist: Playlist::default(),
             auth,
+            schedule,
+            time_known: false,
+            scheduled_on: None,
             now_ms: 0,
             restart_pending: false,
         };
@@ -298,6 +313,7 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
             scan: self.scan.phase(),
             game: self.game.phase(),
             score: self.game.score(),
+            schedule: ScheduleStatus::new(self.schedule, self.time_known),
         }
     }
 
@@ -604,7 +620,7 @@ mod tests {
         };
         assert_eq!(
             std::format!("{status}"),
-            "power=on effect=breathe brightness=70 speed=40 a=ffffff b=00ff10 auto=off scan=lead_off game=off score=0"
+            "power=on effect=breathe brightness=70 speed=40 a=ffffff b=00ff10 auto=off scan=lead_off game=off score=0 schedule=none"
         );
         assert!(engine.status().scanning);
         engine.execute_line("scan stop").unwrap();
@@ -957,7 +973,9 @@ mod tests {
         engine.tick(T0 + 1);
         assert_eq!(game_status(&engine), GamePhase::Playing);
         assert!(last_frame(&engine).iter().any(|p| p.g > 0 && p.r == 0));
-        assert!(std::format!("{}", engine.status()).ends_with("game=playing score=0"));
+        assert!(
+            std::format!("{}", engine.status()).ends_with("game=playing score=0 schedule=none")
+        );
     }
 
     #[test]

@@ -12,6 +12,7 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
     pub(super) fn apply_setting(&mut self, command: Command) -> Option<Result<(), ParseError>> {
         match command {
             Command::Pixels(count) => Some(self.set_pixels(count)),
+            Command::Schedule(schedule) => Some(self.set_schedule(schedule)),
             Command::ForgetMap => Some(self.clear_map().map_err(Into::into)),
             Command::ForgetWifi => Some(self.forget_wifi()),
             other => self.apply_wire_setting(other),
