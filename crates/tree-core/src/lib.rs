@@ -42,7 +42,7 @@ pub use engine::{CONFIG_KEY, Engine, Reply, Status};
 pub use frame::{Frame, FrameError, MAX_PIXELS, PixelPos};
 pub use game::{Game, GamePhase};
 pub use gamma::GammaTable;
-pub use grid::{CELLS, COLS, Grid, ROWS};
+pub use grid::{ALL_CELLS, CELLS, COLS, Grid, ROWS};
 pub use map::{
     MAP_KEY, MAP_MAX, MapError, clear_map, default_positions, load_positions, parse_map, save_map,
 };

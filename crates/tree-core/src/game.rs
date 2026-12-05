@@ -62,7 +62,7 @@ impl Game {
     /// Start a new game at `now_ms`. The grid uses `positions`. A game that runs restarts.
     pub fn start(&mut self, positions: &[PixelPos], now_ms: u64) {
         self.grid = Grid::new(positions);
-        self.snake = Snake::new(now_ms as u32);
+        self.snake = Snake::new(now_ms as u32, self.grid.lit_cells());
         self.phase = GamePhase::Playing;
         self.last_ms = now_ms;
     }
@@ -230,6 +230,18 @@ mod tests {
         assert!(colors.contains(&FOOD));
         let lit = colors.iter().filter(|c| **c != Rgb::BLACK).count();
         assert!(lit < 300 / 4);
+    }
+
+    #[test]
+    fn the_food_is_visible_on_a_small_tree() {
+        let positions = crate::map::default_positions(60);
+        for now in 0..30 {
+            let mut game = Game::default();
+            game.start(&positions, now);
+            let mut frame = Frame::new(60).unwrap();
+            game.draw(&mut frame);
+            assert!(frame.pixels().contains(&FOOD), "start at {now}");
+        }
     }
 
     #[test]

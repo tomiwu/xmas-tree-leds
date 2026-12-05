@@ -11,6 +11,8 @@ pub const COLS: usize = 12;
 pub const ROWS: usize = 6;
 /// The number of cells. It is below 256, thus a cell index fits in one byte.
 pub const CELLS: usize = COLS * ROWS;
+/// A cell set with all cells. Bit `n` is cell `n`.
+pub const ALL_CELLS: u128 = (1 << CELLS) - 1;
 
 /// The map from pixels to cells.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -54,6 +56,13 @@ impl Grid {
     /// Return the cell of each pixel, in pixel order.
     pub fn cells(&self) -> &[u8] {
         &self.cells
+    }
+
+    /// Return the set of cells that have one or more pixels. Bit `n` is cell `n`.
+    /// A grid without pixels gives all cells.
+    pub fn lit_cells(&self) -> u128 {
+        let lit = self.cells.iter().fold(0, |set, c| set | 1u128 << c);
+        if lit == 0 { ALL_CELLS } else { lit }
     }
 }
 
@@ -114,6 +123,16 @@ mod tests {
                 .all(|c| usize::from(*c) < COLS)
         );
         assert!(Grid::new(&[]).cells().is_empty());
+    }
+
+    #[test]
+    fn lit_cells_are_the_cells_with_pixels() {
+        let positions = [PixelPos::new(100, 0, 0), PixelPos::new(0, -100, 1000)];
+        let lit = Grid::new(&positions).lit_cells();
+        let expected = 1u128 << (COLS / 2) | 1u128 << ((ROWS - 1) * COLS + COLS / 4);
+        assert_eq!(lit, expected);
+        assert_eq!(Grid::new(&spiral(500)).lit_cells(), ALL_CELLS);
+        assert_eq!(Grid::new(&[]).lit_cells(), ALL_CELLS);
     }
 
     #[test]

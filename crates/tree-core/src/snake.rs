@@ -1,7 +1,7 @@
 //! The rules of Snake on the tree grid. The code has no clock and no pixels.
 //! The caller moves the snake with `step` and turns it with `turn`.
 
-use crate::grid::{CELLS, COLS, ROWS};
+use crate::grid::{ALL_CELLS, CELLS, COLS, ROWS};
 
 /// The number of cells of a new snake.
 const START_LEN: usize = 3;
@@ -80,18 +80,21 @@ pub struct Snake {
     score: u16,
     over: bool,
     rng: u32,
+    /// The cells that can get food. Bit `n` is cell `n`.
+    lit: u128,
 }
 
 impl Default for Snake {
     fn default() -> Self {
-        Self::new(0)
+        Self::new(0, ALL_CELLS)
     }
 }
 
 impl Snake {
     /// Make a snake in the middle of the grid. It moves to the right.
-    /// The `seed` decides where the food goes.
-    pub fn new(seed: u32) -> Self {
+    /// The `seed` decides where the food goes. The food goes only on the cells in
+    /// `lit` (bit `n` is cell `n`). Thus the player can see it.
+    pub fn new(seed: u32, lit: u128) -> Self {
         let mut body = heapless::Deque::new();
         let head = (ROWS / 2) * COLS + START_LEN;
         for cell in (head - START_LEN + 1..=head).rev() {
@@ -106,6 +109,7 @@ impl Snake {
             score: 0,
             over: false,
             rng: seed | 1,
+            lit,
         };
         snake.place_food();
         snake
@@ -144,17 +148,24 @@ impl Snake {
         }
     }
 
-    /// Put the food on a random free cell. A full grid ends the game.
+    /// Put the food on a random free lit cell. No free lit cell ends the game.
     fn place_food(&mut self) {
-        let free = CELLS - self.body.len();
+        let free = self.free_cells().count();
         if free == 0 {
             self.over = true;
             return;
         }
         self.rng = xorshift(self.rng);
         let pick = self.rng as usize % free;
-        let mut cells = (0..CELLS as u8).filter(|c| !self.body.iter().any(|b| b == c));
-        self.food = cells.nth(pick).unwrap_or(self.food);
+        let food = self.free_cells().nth(pick);
+        self.food = food.unwrap_or(self.food);
+    }
+
+    /// Return the lit cells that the snake does not use.
+    fn free_cells(&self) -> impl Iterator<Item = u8> + '_ {
+        (0..CELLS as u8)
+            .filter(|c| self.lit & 1u128 << c != 0)
+            .filter(|c| !self.body.iter().any(|b| b == c))
     }
 
     /// Return the cell of the head.
@@ -205,7 +216,7 @@ mod tests {
 
     /// A snake with the given cells (head first) and food.
     fn snake_at(cells: &[u8], dir: Dir, food: u8) -> Snake {
-        let mut snake = Snake::new(1);
+        let mut snake = Snake::new(1, ALL_CELLS);
         snake.body.clear();
         for c in cells {
             snake.body.push_back(*c).unwrap();
@@ -218,7 +229,7 @@ mod tests {
 
     #[test]
     fn a_new_snake_has_three_cells_and_food_outside_it() {
-        let snake = Snake::new(7);
+        let snake = Snake::new(7, ALL_CELLS);
         assert_eq!(snake.len(), START_LEN);
         assert_eq!(snake.head(), MID + START_LEN as u8);
         assert!(snake.body().all(|c| c != snake.food()));
@@ -228,7 +239,7 @@ mod tests {
 
     #[test]
     fn the_snake_moves_one_cell() {
-        let mut snake = Snake::new(1);
+        let mut snake = Snake::new(1, ALL_CELLS);
         let head = snake.head();
         snake.step();
         assert_eq!(snake.head(), head + 1);
@@ -319,7 +330,7 @@ mod tests {
     #[test]
     fn food_is_always_on_a_free_cell() {
         for seed in 0..50 {
-            let snake = Snake::new(seed);
+            let snake = Snake::new(seed, ALL_CELLS);
             assert!(snake.body().all(|c| c != snake.food()));
             assert!(usize::from(snake.food()) < CELLS);
         }
@@ -334,8 +345,25 @@ mod tests {
     }
 
     #[test]
+    fn food_goes_only_on_lit_cells() {
+        let lit = 1u128 << 5 | 1u128 << 40;
+        for seed in 0..20 {
+            let food = Snake::new(seed, lit).food();
+            assert!(food == 5 || food == 40, "seed {seed}: food {food}");
+        }
+    }
+
+    #[test]
+    fn no_free_lit_cell_ends_the_game() {
+        let mut snake = snake_at(&[cell(5, 0), cell(4, 0)], Dir::Right, 0);
+        snake.lit = 1u128 << cell(5, 0) | 1u128 << cell(4, 0);
+        snake.place_food();
+        assert!(snake.is_over());
+    }
+
+    #[test]
     fn the_seed_zero_still_gives_random_numbers() {
-        assert_ne!(Snake::new(0).rng, 0);
+        assert_ne!(Snake::new(0, ALL_CELLS).rng, 0);
         assert_ne!(xorshift(1), 1);
     }
 

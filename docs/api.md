@@ -54,6 +54,7 @@ The tree can play Snake. `POST /api/cmd` takes these commands: `game snake start
 
 - The grid has 12 columns around the trunk and 6 rows in height. The columns wrap around the tree. The top and the bottom are walls.
 - Each pixel lights with its cell. A row must be as high as one turn of the spiral. Then each cell has pixels.
+- The food goes only on a cell that has pixels. On a small tree, some cells have no pixels. The snake is dark in these cells.
 - The snake is green with a white head. The food is orange. After a game over, the snake is red. `game snake start` starts a new game.
 - The snake moves faster when it is longer.
 - The brightness, `on` and `off` do not end the game. Any other command ends it.
