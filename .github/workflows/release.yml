@@ -24,7 +24,7 @@ jobs:
     strategy:
       fail-fast: true
       matrix:
-        chip: [esp32, esp32s3]
+        chip: [esp32s3]
     steps:
       - uses: actions/checkout@v4
       # Build, install espflash 4.7.0, check the image size and run clippy.
@@ -40,6 +40,11 @@ jobs:
           version="dev-${GITHUB_SHA::7}"
           if [ "$REF_TYPE" = "tag" ]; then version="$REF_NAME"; fi
           scripts/package-release.sh "$CHIP" "$version" "dist"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: diag-elf-${{ matrix.chip }}
+          path: firmware/target/xtensa-${{ matrix.chip }}-espidf/release/firmware
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: choinka-${{ matrix.chip }}
