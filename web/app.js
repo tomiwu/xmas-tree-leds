@@ -235,7 +235,6 @@ function onUseToken() {
   $("token-out").textContent = "This browser uses the token.";
 }
 
-
 const MAP_FORMAT = "choinka-map";
 const MAP_MAGIC = 0xd0;
 const MAP_VERSION = 1;
@@ -321,9 +320,18 @@ function say(id, text) {
   $(id).textContent = text;
 }
 
+/** Return the map record from the tree. An answer with an error status throws an Error. */
+async function fetchMap() {
+  const reply = await fetch("/api/map");
+  if (!reply.ok) {
+    const data = await reply.json().catch(() => ({}));
+    throw new Error(data.error || "error " + reply.status);
+  }
+  return reply.arrayBuffer();
+}
+
 function onExportMap() {
-  fetch("/api/map")
-    .then((reply) => reply.arrayBuffer())
+  fetchMap()
     .then((buffer) => download("choinka-map.json", mapToJson(buffer)))
     .then(() => say("map-out", "The map is saved in a file."))
     .catch((error) => say("map-out", "Export failed: " + error.message));
@@ -376,7 +384,8 @@ function onForgetWifi() {
   if (!confirm("Forget the Wi-Fi? The tree restarts and makes the hotspot Choinka.")) {
     return;
   }
-  command("forget wifi").then(() => say("map-out", "The tree restarts. Join the Wi-Fi Choinka. Open the page at 192.168.4.1"));
+  // `command` gives no state when the tree refuses the command.
+  command("forget wifi").then((state) => state && say("map-out", "The tree restarts. Join the Wi-Fi Choinka. Open the page at 192.168.4.1"));
 }
 
 function bind() {

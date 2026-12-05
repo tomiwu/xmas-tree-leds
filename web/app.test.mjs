@@ -15,7 +15,7 @@ const page = {
 };
 vm.createContext(page);
 vm.runInContext(readFileSync(new URL("./app.js", import.meta.url), "utf8"), page);
-const { crc32, mapToJson, jsonToMap } = page;
+const { crc32, mapToJson, jsonToMap, fetchMap } = page;
 
 /** The record that `encode_positions` of `tree-core` gives for these positions. Same bytes as in `map.rs`. */
 const RECORD_HEX = "d00102000100feff03002c0170fef401f98cd6ec";
@@ -67,4 +67,14 @@ test("export refuses a record that is not valid", () => {
   for (const buffer of cases) {
     assert.throws(() => mapToJson(buffer), /not valid/);
   }
+});
+
+test("export reports the error of the tree", async () => {
+  page.fetch = async () => ({ ok: false, status: 500, json: async () => ({ error: "buffer full" }) });
+  await assert.rejects(fetchMap(), /buffer full/);
+  page.fetch = async () => ({ ok: false, status: 404, json: async () => Promise.reject(new Error("no JSON")) });
+  await assert.rejects(fetchMap(), /error 404/);
+  const buffer = bytesOf(RECORD_HEX).buffer;
+  page.fetch = async () => ({ ok: true, arrayBuffer: async () => buffer });
+  assert.equal(await fetchMap(), buffer);
 });
