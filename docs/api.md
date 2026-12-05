@@ -46,7 +46,7 @@ The token is plain text on the network (HTTP, not HTTPS). Use it on a trusted Wi
 
 ## Setting commands
 
-`POST /api/cmd` also takes these commands: `pixels <n>`, `order <name>`, `data <khz>`, `current <ma>`, `forget map` and `forget wifi`. The state has the fields `order`, `data_khz` and `current_ma`. See [move.md](move.md) for the ranges and the steps.
+`POST /api/cmd` also takes these commands: `pixels <n>`, `order <name>`, `data <khz>`, `current <ma>`, `captive on|off`, `forget map` and `forget wifi`. The state has the fields `order`, `data_khz` and `current_ma`. See [move.md](move.md) for the ranges and the steps.
 
 ## Game commands
 

@@ -22,6 +22,7 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
         match command {
             Command::Order(order) => Some(self.change_config(|c| c.color_order = order)),
             Command::Data(speed) => Some(self.change_config(|c| c.data_speed = speed)),
+            Command::Captive(on) => Some(self.change_config(|c| c.captive_portal = on)),
             Command::Current(ma) => Some(self.change_config(|c| c.current_limit_ma = ma)),
             _ => None,
         }
@@ -137,7 +138,7 @@ mod tests {
     #[test]
     fn the_wire_settings_change_the_config_and_are_saved() {
         let mut engine = engine();
-        for line in ["order grb", "data 400", "current 3500"] {
+        for line in ["order grb", "data 400", "current 3500", "captive off"] {
             engine.execute_line(line).unwrap();
         }
         let expected = (ColorOrder::Grb, DataSpeed::Khz400, 3500);
@@ -149,6 +150,8 @@ mod tests {
             );
             assert_eq!(found, expected);
         }
+        assert!(!engine.config().captive_portal);
+        assert!(!saved_config(&engine).captive_portal);
         assert!(engine.store.entries.contains_key(MAP_KEY));
     }
 
@@ -181,6 +184,7 @@ mod tests {
             "order bgr",
             "data 400",
             "current 900",
+            "captive off",
             "forget map",
             "forget wifi",
         ] {

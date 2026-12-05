@@ -29,7 +29,7 @@
 
 ## Network modes
 
-1. No saved Wi-Fi: the ESP32 makes the hotspot `Choinka` (WPA2). The page is at `http://choinka.local` or `http://192.168.4.1`.
+1. No saved Wi-Fi: the ESP32 makes the hotspot `Choinka` (WPA2). The page is at `http://choinka.local` or `http://192.168.4.1`. A captive portal opens the page on a phone that joins the hotspot (command `captive off` turns it off).
 2. Saved Wi-Fi: the ESP32 joins it. If this fails for 20 s, it makes the hotspot.
 
 ## Move to another tree or place

@@ -202,6 +202,13 @@ pub enum WifiState {
     Hotspot { retry_at_ms: u64 },
 }
 
+impl WifiState {
+    /// Return true when the hotspot runs (or must run) in this state.
+    pub fn is_hotspot(self) -> bool {
+        matches!(self, Self::NoCredentials | Self::Hotspot { .. })
+    }
+}
+
 /// The Wi-Fi manager. Call `tick` often (about two times each second).
 #[derive(Debug)]
 pub struct WifiManager {
@@ -295,6 +302,14 @@ mod tests {
     use super::*;
     use crate::testing::{FakeStore, FakeWifi, WifiCall};
     use std::string::ToString;
+
+    #[test]
+    fn only_the_hotspot_states_are_hotspot() {
+        assert!(WifiState::NoCredentials.is_hotspot());
+        assert!(WifiState::Hotspot { retry_at_ms: 5 }.is_hotspot());
+        assert!(!WifiState::Connecting { since_ms: 0 }.is_hotspot());
+        assert!(!WifiState::Connected.is_hotspot());
+    }
 
     fn credentials() -> Credentials {
         Credentials::new("home", "secret-pass").unwrap()

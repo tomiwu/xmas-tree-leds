@@ -21,7 +21,10 @@ const VERSION: u8 = 1;
 /// Magic byte, version byte and CRC-32.
 const OVERHEAD: usize = 6;
 const CRC_LEN: usize = 4;
-const CONFIG_PAYLOAD_LEN: usize = 9 + NAME_MAX;
+const CONFIG_PAYLOAD_LEN: usize = 10 + NAME_MAX;
+/// The config payload size before the captive portal flag. The name starts at byte 9.
+/// The decoder reads this layout, so an update keeps the saved settings.
+const OLD_CONFIG_PAYLOAD_LEN: usize = 9 + NAME_MAX;
 const POSITION_LEN: usize = 6;
 const COUNT_LEN: usize = 2;
 
@@ -123,15 +126,28 @@ pub fn encode_config(config: &Config, out: &mut [u8]) -> Result<usize, StorageEr
         p[6] = config.wifi_mode as u8;
         p[7] = config.name.len() as u8;
         p[8] = config.brightness_cap;
-        p[9..9 + config.name.len()].copy_from_slice(config.name.as_bytes());
+        p[9] = u8::from(config.captive_portal);
+        p[10..10 + config.name.len()].copy_from_slice(config.name.as_bytes());
     })
 }
 
 /// Return the payload of a config record as a fixed-size array.
-fn config_payload(bytes: &[u8]) -> Result<&[u8; CONFIG_PAYLOAD_LEN], StorageError> {
-    read_record(bytes, CONFIG_MAGIC)?
-        .try_into()
-        .map_err(|_| StorageError::BadLength)
+/// An old payload gets the captive portal flag on.
+fn config_payload(bytes: &[u8]) -> Result<[u8; CONFIG_PAYLOAD_LEN], StorageError> {
+    let payload = read_record(bytes, CONFIG_MAGIC)?;
+    match payload.len() {
+        OLD_CONFIG_PAYLOAD_LEN => Ok(upgrade_payload(payload)),
+        _ => payload.try_into().map_err(|_| StorageError::BadLength),
+    }
+}
+
+/// Move the name of an old payload one byte up and set the captive portal flag.
+fn upgrade_payload(old: &[u8]) -> [u8; CONFIG_PAYLOAD_LEN] {
+    let mut p = [0u8; CONFIG_PAYLOAD_LEN];
+    p[..9].copy_from_slice(&old[..9]);
+    p[9] = 1;
+    p[10..].copy_from_slice(&old[9..]);
+    p
 }
 
 fn parse_modes(
@@ -152,7 +168,7 @@ fn parse_count(p: &[u8; CONFIG_PAYLOAD_LEN]) -> Result<u16, StorageError> {
 }
 
 fn parse_name(p: &[u8; CONFIG_PAYLOAD_LEN]) -> Result<heapless::String<NAME_MAX>, StorageError> {
-    let raw = p[9..].get(..usize::from(p[7]));
+    let raw = p[10..].get(..usize::from(p[7]));
     raw.and_then(|b| core::str::from_utf8(b).ok())
         .and_then(|s| heapless::String::try_from(s).ok())
         .ok_or(StorageError::InvalidField)
@@ -160,7 +176,7 @@ fn parse_name(p: &[u8; CONFIG_PAYLOAD_LEN]) -> Result<heapless::String<NAME_MAX>
 
 /// Read a `Config` from `bytes`. The input must hold exactly one record.
 pub fn decode_config(bytes: &[u8]) -> Result<Config, StorageError> {
-    let p = config_payload(bytes)?;
+    let p = &config_payload(bytes)?;
     let (color_order, data_speed, wifi_mode) = parse_modes(p)?;
     Ok(Config {
         pixel_count: parse_count(p)?,
@@ -169,6 +185,7 @@ pub fn decode_config(bytes: &[u8]) -> Result<Config, StorageError> {
         current_limit_ma: read_u16(p, 4),
         brightness_cap: p[8],
         wifi_mode,
+        captive_portal: p[9] != 0,
         name: parse_name(p)?,
     })
 }
@@ -241,6 +258,7 @@ mod tests {
             current_limit_ma: 1500,
             brightness_cap: 80,
             wifi_mode: WifiMode::Station,
+            captive_portal: false,
             name: heapless::String::try_from("tree").unwrap(),
         }
     }
@@ -335,6 +353,28 @@ mod tests {
     }
 
     #[test]
+    fn captive_flag_is_stored_in_one_byte() {
+        let (mut buf, _) = encoded_config();
+        assert_eq!(buf[2 + 9], 0);
+        buf[2 + 9] = 1;
+        reseal(&mut buf);
+        assert!(decode_config(&buf).unwrap().captive_portal);
+    }
+
+    #[test]
+    fn an_old_config_record_keeps_the_settings() {
+        let (buf, _) = encoded_config();
+        let mut old = std::vec::Vec::from(&buf[..2 + 9]);
+        old.extend_from_slice(&buf[2 + 10..CONFIG_LEN - CRC_LEN]);
+        old.extend_from_slice(&crc32(&old).to_le_bytes());
+        let expected = Config {
+            captive_portal: true,
+            ..sample_config()
+        };
+        assert_eq!(decode_config(&old), Ok(expected));
+    }
+
+    #[test]
     fn config_decode_rejects_wrong_length() {
         let mut buf = [0u8; CONFIG_LEN + 1];
         let n = write_record(&mut buf, CONFIG_MAGIC, CONFIG_PAYLOAD_LEN + 1, |_| {}).unwrap();
@@ -343,8 +383,8 @@ mod tests {
 
     #[test]
     fn config_decode_rejects_invalid_fields() {
-        // Payload offsets: 0 count, 2 order, 3 speed, 6 wifi, 7 name length, 8 cap, 9 name.
-        let cases: [(usize, u8); 5] = [(2, 9), (3, 9), (6, 9), (7, 33), (9, 0xFF)];
+        // Payload offsets: 0 count, 2 order, 3 speed, 6 wifi, 7 name length, 8 cap, 9 captive, 10 name.
+        let cases: [(usize, u8); 5] = [(2, 9), (3, 9), (6, 9), (7, 33), (10, 0xFF)];
         for (offset, value) in cases {
             let (mut buf, _) = encoded_config();
             buf[2 + offset] = value;
@@ -531,6 +571,7 @@ mod tests {
             wifi in 0u8..2,
             current in any::<u16>(),
             cap in any::<u8>(),
+            captive in any::<bool>(),
             name in "[a-zA-Z0-9 \u{105}\u{142}]{0,10}",
         ) {
             let config = Config {
@@ -540,6 +581,7 @@ mod tests {
                 current_limit_ma: current,
                 brightness_cap: cap,
                 wifi_mode: WifiMode::from_u8(wifi).unwrap(),
+                captive_portal: captive,
                 name: heapless::String::try_from(name.as_str()).unwrap(),
             };
             let mut buf = [0u8; CONFIG_LEN];

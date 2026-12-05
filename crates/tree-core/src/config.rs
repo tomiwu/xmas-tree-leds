@@ -83,6 +83,9 @@ pub struct Config {
     /// this value. A value above 100 has the same effect as 100.
     pub brightness_cap: u8,
     pub wifi_mode: WifiMode,
+    /// The captive portal switch. When it is true, the hotspot answers every DNS
+    /// name with its own address and redirects unknown pages to `/`.
+    pub captive_portal: bool,
     /// The device name. It has at most `NAME_MAX` bytes.
     pub name: heapless::String<NAME_MAX>,
 }
@@ -103,6 +106,7 @@ impl Default for Config {
             current_limit_ma: 2000,
             brightness_cap: 100,
             wifi_mode: WifiMode::default(),
+            captive_portal: true,
             name: heapless::String::try_from("choinka").unwrap_or_default(),
         }
     }
@@ -140,6 +144,7 @@ mod tests {
         let config = Config::default();
         assert!(config.pixel_count_is_valid());
         assert_eq!(config.name.as_str(), "choinka");
+        assert!(config.captive_portal);
     }
 
     #[test]

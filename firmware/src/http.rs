@@ -15,6 +15,7 @@ use tree_core::api::{
 };
 use tree_core::auth::Authorization;
 
+use crate::captive;
 use crate::nvs::NvsStore;
 use crate::ota::{self, SharedOta};
 use crate::pixels::RmtPixels;
@@ -71,6 +72,16 @@ fn send(
     let count = if is_page { 3 } else { 2 };
     let mut writer = request.into_response(response.status, None, &headers[..count])?;
     writer.write_all(bytes)
+}
+
+/// Send a redirect to the page. The captive portal uses it for an unknown path.
+fn send_redirect(
+    request: Request<&mut EspHttpConnection<'_>>,
+    location: &str,
+) -> Result<(), EspIOError> {
+    let headers = [("Location", location), ("Cache-Control", "no-store")];
+    let mut writer = request.into_response(302, None, &headers)?;
+    writer.write_all(b"")
 }
 
 /// Stream the body of the request to the other app slot. The body is too large for a buffer.
@@ -132,7 +143,12 @@ fn serve(
         };
         api::handle(&mut engine, &api_request, &mut out)
     };
-    send(request, &response)
+    let redirect = api::captive_redirect(method, &path, response.status)
+        .filter(|_| captive::is_active(engine));
+    match redirect {
+        Some(location) => send_redirect(request, location),
+        None => send(request, &response),
+    }
 }
 
 /// Start the HTTP server on port 80. The server uses one wildcard route for

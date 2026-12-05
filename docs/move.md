@@ -12,6 +12,7 @@ All settings are in the control page. Open the page, then open **Settings**. Eac
 | Colour order | `order <name>` | `rgb`, `rbg`, `grb`, `gbr`, `brg`, `bgr` | Use the order of the new pixel chips. |
 | Data speed | `data <khz>` | 800 or 400 | Most WS2811 strings use 800. Some 12 V strings use 400. |
 | Current limit | `current <ma>` | 100 to 60000 | The power limiter keeps the current under this value. |
+| Captive portal | `captive on`, `captive off` | `on`, `off` | In hotspot mode, the tree answers every DNS name with `192.168.4.1`. It redirects unknown pages to `/`. A phone then shows the "sign in" page. The default is `on`. |
 | Forget map | `forget map` | - | The tree uses the computed spiral again. |
 | Forget Wi-Fi | `forget wifi` | - | The tree deletes the home Wi-Fi data and restarts. It makes the hotspot `Choinka`. |
 

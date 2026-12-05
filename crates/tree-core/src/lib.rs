@@ -10,6 +10,7 @@ pub mod auth;
 pub mod color;
 pub mod command;
 pub mod config;
+pub mod dns;
 pub mod effect;
 mod effects_more;
 pub mod engine;
@@ -37,6 +38,7 @@ pub use auth::{Auth, AuthError, Authorization, Decision, TOKEN_KEY, TOKEN_MAX, T
 pub use color::{Hsv, Rgb, hsv_to_rgb, rgb_to_hsv};
 pub use command::{Command, ParseError, Slot, parse};
 pub use config::{Config, DataSpeed, NAME_MAX, WifiMode};
+pub use dns::{DNS_MAX, DnsError, HOTSPOT_IP, PORTAL_URL, answer as dns_answer};
 pub use effect::{EFFECTS, Effect, EffectFn, Params, find_effect, next_effect, render};
 pub use engine::{CONFIG_KEY, Engine, Reply, Status};
 pub use frame::{Frame, FrameError, MAX_PIXELS, PixelPos};

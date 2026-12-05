@@ -23,6 +23,7 @@ use core::fmt::{self, Write};
 use crate::auth::{AuthError, Authorization, Decision};
 use crate::command::ParseError;
 use crate::config::Config;
+use crate::dns::PORTAL_URL;
 use crate::effect::EFFECTS;
 use crate::engine::{Engine, Reply, Status, hex};
 use crate::map::{MAP_MAX, MapError};
@@ -454,6 +455,17 @@ pub fn handle<'a, S: PixelSink, K: KvStore>(
     }
 }
 
+/// Return the page address for a captive portal redirect, or `None`.
+///
+/// A phone asks for a page of its own choice to test the network (for example
+/// `/generate_204`). In hotspot mode with the captive portal on, the firmware
+/// answers an unknown page (`status` 404) with a redirect to this address.
+/// The paths of the API are not redirected, so a client sees the error.
+pub fn captive_redirect(method: Method, path: &str, status: u16) -> Option<&'static str> {
+    let unknown_page = status == 404 && method == Method::Get && !path.starts_with("/api/");
+    unknown_page.then_some(PORTAL_URL)
+}
+
 /// Read a request body into `buf`. `read` is the read function of the server.
 /// The loop stops when `buf` is full or when `read` gives 0 bytes.
 /// Return the number of bytes in `buf`.
@@ -809,6 +821,24 @@ mod tests {
         assert_eq!(get(&mut engine(), "/api/state?x=1").0, 200);
         let answer = call(&mut engine(), Method::Get, "/?v=2", b"");
         assert_eq!(answer.2, Ok(Page::Index));
+    }
+
+    #[test]
+    fn an_unknown_page_gets_a_redirect_to_the_portal() {
+        for path in ["/generate_204", "/hotspot-detect.html", "/x?y=1", "/api"] {
+            assert_eq!(
+                captive_redirect(Method::Get, path, 404),
+                Some(PORTAL_URL),
+                "{path}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_an_unknown_page_gets_a_redirect() {
+        assert_eq!(captive_redirect(Method::Get, "/", 200), None);
+        assert_eq!(captive_redirect(Method::Post, "/x", 404), None);
+        assert_eq!(captive_redirect(Method::Get, "/api/cmd", 404), None);
     }
 
     #[test]
