@@ -14,7 +14,7 @@ CONFIG_FREERTOS_HZ=1000
 # Phone browsers send long request headers. The default is 512 bytes.
 CONFIG_HTTPD_MAX_REQ_HDR_LEN=1024
 
-# The partition table has 24 KB for NVS.
+# The partition table has 48 KB for NVS.
 # ESP-IDF reads a relative path from the build folder of `esp-idf-sys`:
 #   firmware/target/<target>/<profile>/build/esp-idf-sys/<hash>/out
 # Seven `..` steps lead from that folder to `firmware/`. The target folder

@@ -3,7 +3,7 @@
 //! The `KvStore` holds the map as one record from `storage`. A missing or damaged
 //! record gives the computed spiral.
 
-use crate::buf::Bounded;
+use crate::buf::{Bounded, ByteBuf, ByteOps};
 use crate::frame::{MAX_PIXELS, PixelPos};
 use crate::ports::{KvStore, StoreError};
 use crate::spiral::{Positions, SpiralParams, spiral_positions};
@@ -12,9 +12,9 @@ use crate::storage::decode_positions;
 /// The key of the saved map in the `KvStore`.
 pub const MAP_KEY: &str = "map";
 
-/// The longest map record in bytes. This is 4 KB. It holds at most 681
-/// positions, thus a tree with more pixels uses the computed spiral.
-pub const MAP_MAX: usize = 4096;
+/// The longest map record in bytes. A record for `MAX_PIXELS` pixels has 6152
+/// bytes, thus this limit holds a map for each allowed pixel count.
+pub const MAP_MAX: usize = 8200;
 
 /// The tree shape for the computed positions until the mapping scan runs (PRD D6).
 /// Lengths are in millimetres. `count` is set from the `Config`.
@@ -68,7 +68,8 @@ pub fn parse_map(bytes: &[u8], count: u16) -> Result<Positions, MapError> {
 /// Return the saved positions. A missing or damaged map, or a map with another
 /// number of positions, gives the computed spiral.
 pub fn load_positions<K: KvStore>(store: &K, count: u16) -> Positions {
-    let mut buf = [0u8; MAP_MAX];
+    // The buffer lives on the heap (issue #70: the main task has a small stack).
+    let mut buf = ByteBuf::zeroed(MAP_MAX);
     store
         .get(MAP_KEY, &mut buf)
         .and_then(|len| buf.get(..len))
@@ -193,10 +194,39 @@ mod tests {
     }
 
     #[test]
-    fn the_largest_map_fits_in_4_kb() {
-        assert!(positions_len(681) <= MAP_MAX);
-        assert_eq!(parse_map(&record(681), 681).unwrap().len(), 681);
-        assert_eq!(parse_map(&record(682), 682), Err(MapError::TooLong));
+    fn the_largest_map_fits_the_limit() {
+        const { assert!(MAP_MAX >= 8200) };
+        const { assert!(positions_len(MAX_PIXELS) <= MAP_MAX) };
+        let count = MAX_PIXELS as u16;
+        assert_eq!(
+            parse_map(&record(MAX_PIXELS), count).unwrap().len(),
+            MAX_PIXELS
+        );
+    }
+
+    #[test]
+    fn a_record_above_the_limit_is_too_long() {
+        let long = std::vec![0u8; MAP_MAX + 1];
+        assert_eq!(parse_map(&long, 5), Err(MapError::TooLong));
+    }
+
+    #[test]
+    fn a_map_of_1024_pixels_makes_a_round_trip_through_the_store() {
+        let mut store = FakeStore::default();
+        let bytes = record(MAX_PIXELS);
+        let count = MAX_PIXELS as u16;
+        let saved = save_map(&mut store, &bytes, count).unwrap();
+        assert_eq!(saved.len(), MAX_PIXELS);
+        let loaded = load_positions(&store, count);
+        assert_eq!(loaded, saved);
+        assert_eq!(loaded[1023], PixelPos::new(1023, -1023, 2046));
+    }
+
+    #[test]
+    fn a_map_of_750_pixels_is_loaded() {
+        let loaded = load_positions(&store_with(&record(750)), 750);
+        assert_eq!(loaded.len(), 750);
+        assert_eq!(loaded[749], PixelPos::new(749, -749, 1498));
     }
 
     #[test]

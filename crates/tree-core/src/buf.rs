@@ -6,6 +6,7 @@
 //! feature. The main task has a small stack (issue #70).
 
 use crate::frame::MAX_PIXELS;
+use crate::map::MAP_MAX;
 
 /// A buffer of at most `MAX_PIXELS` items.
 #[cfg(feature = "alloc")]
@@ -52,6 +53,64 @@ impl<T: Clone> Bounded<T> for Buf<T> {
     }
 }
 
+/// A buffer of at most `MAP_MAX` bytes. It holds a map record or an HTTP answer.
+#[cfg(feature = "alloc")]
+pub type ByteBuf = alloc::vec::Vec<u8>;
+
+/// A buffer of at most `MAP_MAX` bytes. It holds a map record or an HTTP answer.
+#[cfg(not(feature = "alloc"))]
+pub type ByteBuf = heapless::Vec<u8, MAP_MAX>;
+
+/// The operations of `ByteBuf` that need a bound check.
+pub trait ByteOps: Sized {
+    /// Make a buffer with `len` zero bytes. A `len` above `MAP_MAX` gives `MAP_MAX` bytes.
+    fn zeroed(len: usize) -> Self;
+
+    /// Change the length to `len` and set all bytes to zero. A `len` above `MAP_MAX` gives `MAP_MAX` bytes.
+    fn reset_zeroed(&mut self, len: usize);
+
+    /// Add bytes. Return `false` and change nothing when the bytes do not fit.
+    fn add_bytes(&mut self, bytes: &[u8]) -> bool;
+}
+
+#[cfg(feature = "alloc")]
+impl ByteOps for ByteBuf {
+    fn zeroed(len: usize) -> Self {
+        alloc::vec![0; len.min(MAP_MAX)]
+    }
+
+    fn reset_zeroed(&mut self, len: usize) {
+        self.clear();
+        self.resize(len.min(MAP_MAX), 0);
+    }
+
+    fn add_bytes(&mut self, bytes: &[u8]) -> bool {
+        let fits = self.len() + bytes.len() <= MAP_MAX;
+        if fits {
+            self.extend_from_slice(bytes);
+        }
+        fits
+    }
+}
+
+#[cfg(not(feature = "alloc"))]
+impl ByteOps for ByteBuf {
+    fn zeroed(len: usize) -> Self {
+        let mut buf = Self::new();
+        buf.reset_zeroed(len);
+        buf
+    }
+
+    fn reset_zeroed(&mut self, len: usize) {
+        self.clear();
+        self.resize_default(len.min(MAP_MAX)).ok();
+    }
+
+    fn add_bytes(&mut self, bytes: &[u8]) -> bool {
+        self.extend_from_slice(bytes).is_ok()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -72,5 +131,29 @@ mod tests {
         }
         assert_eq!(buf.push_bounded(2), Err(2));
         assert_eq!(buf.len(), MAX_PIXELS);
+    }
+
+    #[test]
+    fn zeroed_bytes_have_the_length_and_the_bound() {
+        assert_eq!(ByteBuf::zeroed(3).as_slice(), [0, 0, 0]);
+        assert_eq!(ByteBuf::zeroed(MAP_MAX + 1).len(), MAP_MAX);
+    }
+
+    #[test]
+    fn reset_zeroed_clears_old_bytes() {
+        let mut buf = ByteBuf::zeroed(2);
+        assert!(buf.add_bytes(&[9]));
+        buf.reset_zeroed(4);
+        assert_eq!(buf.as_slice(), [0, 0, 0, 0]);
+        buf.reset_zeroed(MAP_MAX + 1);
+        assert_eq!(buf.len(), MAP_MAX);
+    }
+
+    #[test]
+    fn add_bytes_stops_at_the_bound() {
+        let mut buf = ByteBuf::zeroed(0);
+        assert!(buf.add_bytes(&[1; MAP_MAX]));
+        assert!(!buf.add_bytes(&[2]));
+        assert_eq!(buf.len(), MAP_MAX);
     }
 }

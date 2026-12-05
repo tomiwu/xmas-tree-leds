@@ -62,6 +62,17 @@ test("import refuses a bad file", () => {
   }
 });
 
+test("import refuses a file with more positions than the tree can store", () => {
+  const positions = Array.from({ length: 1025 }, () => [1, 2, 3]);
+  assert.throws(() => jsonToMap(fileOf({ positions }), 1025), /has 1025 positions. The tree stores at most 1024/);
+  assert.throws(() => jsonToMap(fileOf({ positions }), 750), /stores at most 1024/);
+});
+
+test("import accepts a file with 1024 positions", () => {
+  const positions = Array.from({ length: 1024 }, () => [1, 2, 3]);
+  assert.equal(jsonToMap(fileOf({ positions }), 1024).length, 6152);
+});
+
 test("export refuses a record that is not valid", () => {
   const cases = [new ArrayBuffer(0), new ArrayBuffer(8), bytesOf(RECORD_HEX.slice(0, -2)).buffer, bytesOf("ff" + RECORD_HEX.slice(2)).buffer];
   for (const buffer of cases) {

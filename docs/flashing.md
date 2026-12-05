@@ -36,6 +36,8 @@ The tool `xtensa-esp-elf-addr2line` is part of the Xtensa toolchain that `espup`
 
 Use the file for your chip. The firmware refuses an OTA image for the other chip. A USB flash of the wrong image gives a boot loop. Recover it with section 5.
 
+The partition table has an NVS partition of 48 KB (it had 24 KB before issue #75). An OTA update does not change the partition table. Flash the merged image by USB one time on a tree that has the old table. The saved settings are lost then.
+
 Check the files before you flash:
 
 ```

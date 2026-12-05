@@ -48,7 +48,8 @@ The file is JSON. Positions are in millimetres. The origin is the centre of the 
 - `positions` has one `[x, y, z]` entry for each pixel, in wire order.
 - Each number is a whole number from -32768 to 32767.
 - The page refuses a file that is not JSON, has another `format` or `version`, has a bad position, or has another number of positions than the pixel count of the tree. The tree is not changed then.
-- The tree keeps a map for at most 681 pixels. A tree with more pixels uses the computed spiral.
+- The tree keeps a map for at most 1024 pixels. This is the largest pixel count that the tree accepts.
+- The page refuses a file with more than 1024 positions. It shows the message before it sends the file.
 
 ## Forget Wi-Fi
 

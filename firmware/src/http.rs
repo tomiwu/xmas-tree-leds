@@ -128,7 +128,8 @@ fn serve(
     if method == Method::Post && path.split('?').next() == Some(OTA_PATH) {
         return serve_ota(ota, request);
     }
-    let mut body = [0u8; MAX_UPLOAD + 1];
+    // The body lives on the heap: a map upload is 8 KB and the stack of the HTTP task is small.
+    let mut body = vec![0u8; MAX_UPLOAD + 1];
     let Ok(length) = read_body(|buf| request.read(buf), &mut body) else {
         return send(request, &Response::bad_body());
     };
