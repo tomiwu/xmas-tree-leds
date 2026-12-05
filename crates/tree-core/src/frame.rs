@@ -1,5 +1,6 @@
 //! Pixel positions and the fixed-size frame buffer.
 
+use crate::buf::{Bounded, Buf};
 use crate::color::Rgb;
 use crate::vec3::Vec3;
 
@@ -33,19 +34,16 @@ pub enum FrameError {
     TooManyPixels,
 }
 
-/// A frame of pixel colours. It holds up to `MAX_PIXELS` pixels and does not allocate.
+/// A frame of pixel colours. It holds up to `MAX_PIXELS` pixels.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Frame {
-    pixels: heapless::Vec<Rgb, MAX_PIXELS>,
+    pixels: Buf<Rgb>,
 }
 
 impl Frame {
     /// Make a black frame with `len` pixels.
     pub fn new(len: usize) -> Result<Self, FrameError> {
-        let mut pixels = heapless::Vec::new();
-        pixels
-            .resize(len, Rgb::BLACK)
-            .map_err(|_| FrameError::TooManyPixels)?;
+        let pixels = Buf::filled(len, Rgb::BLACK).ok_or(FrameError::TooManyPixels)?;
         Ok(Self { pixels })
     }
 

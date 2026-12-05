@@ -18,10 +18,11 @@ use esp_idf_svc::log::EspLogger;
 use esp_idf_svc::nvs::EspDefaultNvsPartition;
 use esp_idf_svc::ota::EspOta;
 use esp_idf_svc::sntp::EspSntp;
-use esp_idf_svc::sys::EspError;
+use esp_idf_svc::sys::{EspError, uxTaskGetStackHighWaterMark};
 use esp_idf_svc::wifi::{BlockingWifi, EspWifi};
 use tree_core::{
-    Engine, Validation, WifiManager, WifiState, is_healthy, load_credentials, load_hotspot_password,
+    Engine, STACK_WARN_BYTES, Validation, WifiManager, WifiState, is_healthy, is_stack_low,
+    load_credentials, load_hotspot_password,
 };
 
 use crate::nvs::NvsStore;
@@ -40,6 +41,16 @@ const WIFI_TICK: Duration = Duration::from_millis(500);
 
 /// The time between the end of an update and the restart. The page gets its answer first.
 const RESTART_DELAY: Duration = Duration::from_millis(1000);
+
+/// Log the free stack of the main task. A low value gives a warning.
+fn log_free_stack() {
+    // SAFETY: a null handle means the calling task. ESP-IDF gives the value in bytes.
+    let free = unsafe { uxTaskGetStackHighWaterMark(std::ptr::null_mut()) };
+    log::info!("stack: {free} bytes free");
+    if is_stack_low(free) {
+        log::warn!("stack: less than {STACK_WARN_BYTES} bytes free: the main task can overflow");
+    }
+}
 
 fn main() -> Result<(), EspError> {
     esp_idf_svc::sys::link_patches();
@@ -82,6 +93,7 @@ fn main() -> Result<(), EspError> {
     }
     let mut state = manager.state();
     log::info!("wifi: {state:?}");
+    log_free_stack();
     let mut sntp: Option<Result<EspSntp<'static>, EspError>> = None;
     loop {
         std::thread::sleep(WIFI_TICK);

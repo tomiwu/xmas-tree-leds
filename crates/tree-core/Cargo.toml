@@ -14,5 +14,7 @@ libm = "0.2.16"
 proptest = "1.12.0"
 
 [features]
+# Keeps the pixel buffers on the heap. The firmware, the mock server and the page enable it.
+alloc = []
 # Enables the fakes in the `testing` module for host tools and tests.
 std = []

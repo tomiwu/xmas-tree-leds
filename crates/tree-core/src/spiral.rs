@@ -6,6 +6,7 @@
 
 use core::f32::consts::TAU;
 
+use crate::buf::{Bounded, Buf};
 use crate::frame::{MAX_PIXELS, PixelPos};
 use crate::vec3::Vec3;
 
@@ -21,7 +22,7 @@ pub const MAX_TURNS: f32 = (STEPS / 64) as f32;
 pub const MAX_LENGTH: f32 = i16::MAX as f32;
 
 /// The positions of all pixels. Pixel 0 is the first item.
-pub type Positions = heapless::Vec<PixelPos, MAX_PIXELS>;
+pub type Positions = Buf<PixelPos>;
 
 /// An error from the spiral model.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -174,7 +175,7 @@ pub fn spiral_positions(params: &SpiralParams) -> Result<Positions, SpiralError>
     let mut out = Positions::new();
     for i in 0..params.count {
         let z = cursor.height_at(pitch * i as f32);
-        out.push(to_pos(params.point(z)))
+        out.push_bounded(to_pos(params.point(z)))
             .map_err(|_| SpiralError::BadCount)?;
     }
     Ok(out)

@@ -11,5 +11,5 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 wasm-bindgen = "=0.2.130"
-tree-core = { version = "0.1.0", path = "../tree-core" }
+tree-core = { version = "0.1.0", path = "../tree-core", features = ["alloc"] }
 tree-mapping = { version = "0.1.0", path = "../tree-mapping" }

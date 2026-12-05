@@ -3,6 +3,7 @@
 
 use core::f32::consts::PI;
 
+use crate::buf::{Bounded, Buf};
 use crate::frame::{MAX_PIXELS, PixelPos};
 
 /// The number of columns (angle steps around the trunk).
@@ -17,7 +18,7 @@ pub const ALL_CELLS: u128 = (1 << CELLS) - 1;
 /// The map from pixels to cells.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Grid {
-    cells: heapless::Vec<u8, MAX_PIXELS>,
+    cells: Buf<u8>,
 }
 
 /// Return the column of a pixel. The angle -PI is column 0. The angle PI is the last column.
@@ -44,11 +45,11 @@ impl Grid {
     pub fn new(positions: &[PixelPos]) -> Self {
         let positions = &positions[..positions.len().min(MAX_PIXELS)];
         let (low, high) = height_range(positions);
-        let mut cells = heapless::Vec::new();
+        let mut cells = Buf::default();
         for pos in positions {
             let cell = row(pos.z, low, high) * COLS + column(pos);
             // The loop is at most `MAX_PIXELS` long, thus the push cannot fail.
-            let _ = cells.push(cell as u8);
+            let _ = cells.push_bounded(cell as u8);
         }
         Self { cells }
     }

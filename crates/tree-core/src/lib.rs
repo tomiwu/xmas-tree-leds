@@ -2,11 +2,14 @@
 
 #![no_std]
 
+#[cfg(feature = "alloc")]
+extern crate alloc;
 #[cfg(any(test, feature = "std"))]
 extern crate std;
 
 pub mod api;
 pub mod auth;
+pub mod buf;
 pub mod color;
 pub mod command;
 pub mod config;
@@ -29,6 +32,7 @@ pub mod scan;
 pub mod schedule;
 pub mod snake;
 pub mod spiral;
+pub mod stack;
 pub mod storage;
 #[cfg(any(test, feature = "std"))]
 pub mod testing;
@@ -69,6 +73,7 @@ pub use schedule::{
 };
 pub use snake::{Dir, Snake};
 pub use spiral::{MAX_LENGTH, MAX_TURNS, Positions, SpiralError, SpiralParams, spiral_positions};
+pub use stack::{STACK_WARN_BYTES, is_stack_low};
 pub use storage::{
     CONFIG_LEN, StorageError, decode_config, decode_positions, encode_config, encode_positions,
     positions_len,
