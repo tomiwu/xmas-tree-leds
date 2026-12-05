@@ -1,7 +1,7 @@
 # Stack size of the main task. The default is too small for Wi-Fi and HTTP.
 # `main` also builds the pixel positions (about 6 KB) and the `Engine`
 # (about 10 KB, sometimes copied twice) on this stack.
-CONFIG_ESP_MAIN_TASK_STACK_SIZE=32768
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=65536
 
 # One tick each millisecond.
 CONFIG_FREERTOS_HZ=1000
