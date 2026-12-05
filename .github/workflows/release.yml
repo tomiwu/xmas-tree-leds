@@ -63,8 +63,9 @@ jobs:
         run: |
           sha256sum choinka-*.bin > SHA256SUMS
           sha256sum --check SHA256SUMS
+      # Keep the checksums as an artifact in each run. A manual run without a tag
+      # makes no release, so this is the only copy of the checksums.
       - uses: actions/upload-artifact@v4
-        if: ${{ github.event_name != 'push' && inputs.dry_run }}
         with:
           name: SHA256SUMS
           path: dist/SHA256SUMS

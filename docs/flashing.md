@@ -6,7 +6,7 @@ The tool is `espflash` 4.7.0. Install it with `cargo install espflash --version 
 
 ## 1. Release files
 
-Each release has these files for each chip. `<version>` is the tag, for example `v0.1.0`. `<chip>` is `esp32` or `esp32s3`.
+Each release has two files for each chip and one checksum file. `<version>` is the tag, for example `v0.1.0`. `<chip>` is `esp32` or `esp32s3`.
 
 | File | Use |
 | --- | --- |
@@ -14,7 +14,7 @@ Each release has these files for each chip. `<version>` is the tag, for example 
 | `choinka-<version>-<chip>-app.bin` | OTA update from the page. It has the app only. |
 | `SHA256SUMS` | Checksums of all files. |
 
-The workflow `release` (file `.github/workflows/release.yml`) makes these files. It runs on a tag `v*`. A manual run with `dry_run` set to true makes the same files as workflow artifacts. The artifacts are `choinka-esp32` and `choinka-esp32s3`. The version in the file names of a manual run is `dev-<commit>`.
+The workflow `release` (file `.github/workflows/release.yml`) makes these files. It runs on a tag `v*`. A manual run with `dry_run` set to true makes the same files as workflow artifacts. The artifacts are `choinka-esp32`, `choinka-esp32s3` and `SHA256SUMS`. The version in the file names of a manual run is `dev-<commit>`.
 
 Use the file for your chip. The firmware refuses an OTA image for the other chip. A USB flash of the wrong image gives a boot loop. Recover it with section 5.
 
@@ -43,7 +43,7 @@ Check that `espflash` can talk to the chip:
 espflash board-info --port <name>
 ```
 
-The output shows the chip type, the flash size and the MAC address. The flash size must be 4 MB. The chip type must match the file name.
+The output shows the chip type, the flash size and the MAC address. The flash size must be 4 MB or more. The chip type must match the file name.
 
 When the command cannot connect, hold the BOOT button, press and release EN (reset), then release BOOT. The chip is now in download mode. Run the command again. Some boards do this by themselves.
 
@@ -54,6 +54,8 @@ Flash the merged image at address 0:
 ```
 espflash write-bin --port <name> 0x0 choinka-<version>-<chip>-merged.bin
 ```
+
+The merged image fills the whole 4 MB. It erases the settings, the map, the Wi-Fi data and the API token. Export the map from the page first when you flash a tree again. For an update that keeps the data, use OTA (section 4).
 
 Then restart the board with the EN button. Watch the log:
 
@@ -103,7 +105,7 @@ Use this when the tree does not start, loops on reboot, or does not answer on th
 
 The erase deletes all settings, the map, the Wi-Fi data and the API token. Export the map from the page first when you can. The page keeps a map file in **Export map (JSON)**. After the recovery, the tree uses the default settings. See [move.md](move.md) to set it up again.
 
-When the flash fails with a timeout, try a lower speed: add `--baud 115200`. Try another USB cable or port. Disconnect the pixel data wire from the board during the flash.
+When the flash fails with a timeout, remove the `--baud` option. The default speed is 115200 baud. It is the safe speed. Try another USB cable or port. Disconnect the pixel data wire from the board during the flash.
 
 ## 6. Return from WLED
 

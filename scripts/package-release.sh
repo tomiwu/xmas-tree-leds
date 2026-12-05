@@ -20,9 +20,11 @@ die() {
     exit 1
 }
 
-# Print the newest bootloader image that the ESP-IDF build made.
+# Print the newest bootloader image that the ESP-IDF build made. Print nothing when
+# there is none: `find` fails when the build folder is missing, and `set -e` must not
+# stop the script before it prints the error.
 find_bootloader() {
-    find "$1/release/build" -path '*/out/build/bootloader/bootloader.bin' -printf '%T@ %p\n' 2>/dev/null |
+    { find "$1/release/build" -path '*/out/build/bootloader/bootloader.bin' -printf '%T@ %p\n' 2>/dev/null || true; } |
         sort -rn | head -n 1 | cut -d' ' -f2-
 }
 

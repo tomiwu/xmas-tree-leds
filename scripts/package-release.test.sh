@@ -47,4 +47,8 @@ grep -q -- "--merge --bootloader .*bootloader.bin --partition-table .*partitions
 rm "$build/build/esp-idf-sys-abc/out/build/bootloader/bootloader.bin"
 "$PACK" esp32s3 v1 "$TMP/out" >/dev/null 2>&1 && fail "a missing bootloader must fail"
 
+rm -r "$build/build"
+"$PACK" esp32s3 v1 "$TMP/out" 2>"$TMP/err" >/dev/null && fail "a missing build folder must fail"
+grep -q "no bootloader.bin" "$TMP/err" || fail "a missing build folder must give the bootloader error"
+
 echo "package-release tests passed"
