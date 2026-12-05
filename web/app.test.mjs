@@ -15,7 +15,7 @@ const page = {
 };
 vm.createContext(page);
 vm.runInContext(readFileSync(new URL("./app.js", import.meta.url), "utf8"), page);
-const { crc32, mapToJson, jsonToMap, fetchMap } = page;
+const { crc32, mapToJson, jsonToMap, fetchMap, scoreText } = page;
 
 /** The record that `encode_positions` of `tree-core` gives for these positions. Same bytes as in `map.rs`. */
 const RECORD_HEX = "d00102000100feff03002c0170fef401f98cd6ec";
@@ -77,4 +77,10 @@ test("export reports the error of the tree", async () => {
   const buffer = bytesOf(RECORD_HEX).buffer;
   page.fetch = async () => ({ ok: true, arrayBuffer: async () => buffer });
   assert.equal(await fetchMap(), buffer);
+});
+
+test("the score text names the game state", () => {
+  assert.equal(scoreText({ game: "playing", score: 4 }), "score 4");
+  assert.equal(scoreText({ game: "over", score: 7 }), "game over, score 7");
+  assert.equal(scoreText({ game: "off", score: 0 }), "");
 });

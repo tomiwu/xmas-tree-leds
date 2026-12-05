@@ -263,6 +263,21 @@ mod tests {
     }
 
     #[test]
+    fn the_game_runs_in_the_preview() {
+        let mut preview = Preview::new(&[], 200);
+        preview.tick(T0);
+        assert!(preview.run("game snake start"));
+        preview.tick(T0 + 1.0);
+        let lit = |p: &Preview| p.frame_bytes().iter().filter(|b| **b > 0).count();
+        let at_start = preview.frame_bytes();
+        assert!(lit(&preview) > 0);
+        assert!(preview.run("game snake up"));
+        preview.tick(T0 + 1000.0);
+        assert_ne!(preview.frame_bytes(), at_start);
+        assert!(!preview.run("game snake jump"));
+    }
+
+    #[test]
     fn a_negative_time_is_zero() {
         let mut early = Preview::new(&[], 50);
         let mut negative = Preview::new(&[], 50);

@@ -8,6 +8,7 @@ use crate::command::{Command, ParseError, Slot};
 use crate::config::Config;
 use crate::effect::{EFFECTS, Effect, Params, find_effect, next_effect, render};
 use crate::frame::{Frame, FrameError, MAX_PIXELS, PixelPos};
+use crate::game::{Game, GamePhase};
 use crate::map::{MapError, clear_map, default_positions, load_positions, save_map};
 use crate::playlist::Playlist;
 use crate::ports::{KvStore, PixelSink, StoreError};
@@ -49,6 +50,9 @@ pub struct Status {
     pub auto: Option<u16>,
     /// The phase of the scan. The pixel index is in `ScanPhase::Pixel`.
     pub scan: ScanPhase,
+    pub game: GamePhase,
+    /// The score of the Snake game. It is 0 when no game runs.
+    pub score: u16,
 }
 
 fn on_off(flag: bool) -> &'static str {
@@ -81,7 +85,7 @@ impl fmt::Display for Status {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "power={} effect={} brightness={} speed={} a={} b={} auto={} scan={}",
+            "power={} effect={} brightness={} speed={} a={} b={} auto={} scan={} game={} score={}",
             on_off(self.on),
             self.effect,
             self.brightness,
@@ -90,6 +94,8 @@ impl fmt::Display for Status {
             hex(self.color_b),
             Auto(self.auto),
             self.scan,
+            self.game,
+            self.score,
         )
     }
 }
@@ -101,6 +107,19 @@ pub enum Reply {
     Done,
     /// The answer to `status`.
     Status(Status),
+}
+
+/// Return `true` for a command that does not end a running game.
+fn keeps_game(command: Command) -> bool {
+    matches!(
+        command,
+        Command::On
+            | Command::Off
+            | Command::Brightness(_)
+            | Command::GameStart
+            | Command::GameTurn(_)
+            | Command::GameStop
+    )
 }
 
 /// Return `c` with all channels scaled to `percent` of their value.
@@ -137,6 +156,7 @@ pub struct Engine<S: PixelSink, K: KvStore> {
     brightness: u8,
     speed: u8,
     scan: Scan,
+    game: Game,
     playlist: Playlist,
     auth: Auth,
     now_ms: u64,
@@ -162,6 +182,7 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
             brightness: 100,
             speed: DEFAULT_SPEED,
             scan: Scan::default(),
+            game: Game::default(),
             playlist: Playlist::default(),
             auth,
             now_ms: 0,
@@ -275,6 +296,8 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
             scanning: self.scan.is_active(),
             auto: self.playlist.seconds(),
             scan: self.scan.phase(),
+            game: self.game.phase(),
+            score: self.game.score(),
         }
     }
 
@@ -302,6 +325,9 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
             return Ok(Reply::Status(self.status()));
         }
         self.scan.stop();
+        if !keeps_game(command) {
+            self.game.stop();
+        }
         self.apply(command)?;
         Ok(Reply::Done)
     }
@@ -332,6 +358,15 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
             Command::Off => self.on = false,
             Command::ScanStart(slot_ms) => self.start_scan(slot_ms),
             Command::Auto(seconds) => self.playlist.set(seconds, self.now_ms),
+            other => self.apply_game(other),
+        }
+    }
+
+    fn apply_game(&mut self, command: Command) {
+        match command {
+            Command::GameStart => self.game.start(&self.positions, self.now_ms),
+            Command::GameTurn(dir) => self.game.turn(dir),
+            Command::GameStop => self.game.stop(),
             _ => {}
         }
     }
@@ -364,6 +399,7 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
     /// is the number of milliseconds since the boot. The soft start uses it.
     pub fn tick(&mut self, now_ms: u64) {
         self.now_ms = now_ms;
+        self.game.tick(now_ms);
         if self.playlist.poll(now_ms) {
             self.effect = next_effect(self.effect);
         }
@@ -385,7 +421,11 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
     }
 
     fn render_effect(&mut self, now_ms: u64) {
-        if self.on {
+        if !self.on {
+            self.frame.fill(Rgb::BLACK);
+            return;
+        }
+        if self.game.phase() == GamePhase::Off {
             render(
                 &mut self.frame,
                 &self.positions,
@@ -393,10 +433,10 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
                 effect_seconds(now_ms),
                 &self.params,
             );
-            self.limit_output(self.brightness, now_ms);
         } else {
-            self.frame.fill(Rgb::BLACK);
+            self.game.draw(&mut self.frame);
         }
+        self.limit_output(self.brightness, now_ms);
     }
 }
 
@@ -564,7 +604,7 @@ mod tests {
         };
         assert_eq!(
             std::format!("{status}"),
-            "power=on effect=breathe brightness=70 speed=40 a=ffffff b=00ff10 auto=off scan=lead_off"
+            "power=on effect=breathe brightness=70 speed=40 a=ffffff b=00ff10 auto=off scan=lead_off game=off score=0"
         );
         assert!(engine.status().scanning);
         engine.execute_line("scan stop").unwrap();
@@ -678,9 +718,9 @@ mod tests {
         engine.tick(T0);
         engine.execute_line("scan start 100").unwrap();
         engine.tick(T0 + 1600);
-        assert!(std::format!("{}", engine.status()).ends_with("scan=pixel:1"));
+        assert!(std::format!("{}", engine.status()).contains("scan=pixel:1 "));
         engine.execute_line("scan stop").unwrap();
-        assert!(std::format!("{}", engine.status()).ends_with("scan=off"));
+        assert!(std::format!("{}", engine.status()).contains("scan=off "));
     }
 
     #[test]
@@ -895,6 +935,100 @@ mod tests {
         let many = std::vec![PixelPos::default(); MAX_PIXELS + 5];
         let engine = Engine::new(FakeSink::default(), FakeStore::default(), &many);
         assert_eq!(engine.positions.len(), MAX_PIXELS);
+    }
+
+    /// An engine with a computed spiral of 200 pixels.
+    fn spiral_engine() -> Engine<FakeSink, FakeStore> {
+        let positions = default_positions(200);
+        let mut engine = Engine::new(FakeSink::default(), FakeStore::default(), &positions);
+        engine.set_config(Config::default()).unwrap();
+        engine.tick(T0);
+        engine
+    }
+
+    fn game_status(engine: &Engine<FakeSink, FakeStore>) -> GamePhase {
+        engine.status().game
+    }
+
+    #[test]
+    fn a_game_shows_the_snake_and_the_status_names_it() {
+        let mut engine = spiral_engine();
+        engine.execute_line("game snake start").unwrap();
+        engine.tick(T0 + 1);
+        assert_eq!(game_status(&engine), GamePhase::Playing);
+        assert!(last_frame(&engine).iter().any(|p| p.g > 0 && p.r == 0));
+        assert!(std::format!("{}", engine.status()).ends_with("game=playing score=0"));
+    }
+
+    #[test]
+    fn the_snake_moves_with_the_time_and_turns_with_commands() {
+        let mut engine = spiral_engine();
+        engine.execute_line("game snake start").unwrap();
+        engine.tick(T0 + 1);
+        let before = last_frame(&engine).to_vec();
+        engine.execute_line("game snake up").unwrap();
+        engine.tick(T0 + 2000);
+        assert_ne!(last_frame(&engine), before.as_slice());
+    }
+
+    #[test]
+    fn the_game_ends_at_the_wall_and_a_new_start_restarts_it() {
+        let mut engine = spiral_engine();
+        engine.execute_line("game snake start").unwrap();
+        engine.execute_line("game snake up").unwrap();
+        for step in 1..=20 {
+            engine.tick(T0 + step * 1000);
+        }
+        assert_eq!(game_status(&engine), GamePhase::Over);
+        assert!(last_frame(&engine).iter().any(|p| p.r > 0 && p.g == 0));
+        engine.execute_line("game snake start").unwrap();
+        assert_eq!(game_status(&engine), GamePhase::Playing);
+        assert_eq!(engine.status().score, 0);
+    }
+
+    #[test]
+    fn an_effect_command_a_scan_and_stop_end_the_game() {
+        for line in [
+            "effect solid",
+            "scan start",
+            "game snake stop",
+            "pixels 100",
+        ] {
+            let mut engine = spiral_engine();
+            engine.execute_line("game snake start").unwrap();
+            engine.execute_line(line).unwrap();
+            assert_eq!(game_status(&engine), GamePhase::Off, "{line}");
+        }
+    }
+
+    #[test]
+    fn brightness_and_power_keep_the_game() {
+        let mut engine = spiral_engine();
+        engine.execute_line("game snake start").unwrap();
+        engine.execute_line("brightness 50").unwrap();
+        engine.execute_line("off").unwrap();
+        engine.tick(T0 + 1);
+        assert_eq!(game_status(&engine), GamePhase::Playing);
+        assert!(last_frame(&engine).iter().all(|p| *p == Rgb::BLACK));
+        engine.execute_line("on").unwrap();
+        engine.tick(T0 + 2);
+        assert!(last_frame(&engine).iter().any(|p| *p != Rgb::BLACK));
+    }
+
+    #[test]
+    fn a_stopped_game_gives_the_effect_back() {
+        let mut engine = spiral_engine();
+        engine.execute_line("effect solid").unwrap();
+        engine.execute_line("color a ff0000").unwrap();
+        engine.execute_line("game snake start").unwrap();
+        engine.execute_line("game snake stop").unwrap();
+        engine.tick(T0 + 1);
+        assert!(
+            last_frame(&engine)
+                .iter()
+                .take(200)
+                .all(|p| p.r > 0 && p.g == 0)
+        );
     }
 
     proptest! {

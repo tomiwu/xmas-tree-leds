@@ -2,10 +2,13 @@
 
 const $ = (id) => document.getElementById(id);
 const POLL_MS = 3000;
+/** The page asks for the state this often while a game runs. */
+const GAME_POLL_MS = 500;
 /** Keep an error on the screen for this time. The next poll does not hide it at once. */
 const ERROR_HOLD_MS = 6000;
 let errorUntil = 0;
 let pixelCount = 0;
+let lastGame = "off";
 
 const TOKEN_NAME = "choinka-token";
 
@@ -35,6 +38,17 @@ function describe(state) {
   const power = state.on ? "On" : "Off";
   const scan = state.scanning ? ", scan runs" : "";
   return power + ", effect " + state.effect + ", " + state.pixels + " pixels" + scan;
+}
+
+/** Return the text of the score. It is empty when no game runs. */
+function scoreText(state) {
+  const names = { playing: "score ", over: "game over, score " };
+  return state.game in names ? names[state.game] + state.score : "";
+}
+
+function showGame(state) {
+  $("score-out").textContent = scoreText(state);
+  $("snake-start").textContent = state.game === "over" ? "Play again" : "Start Snake";
 }
 
 function showPower(state) {
@@ -96,6 +110,8 @@ function show(state) {
   showEffects(state);
   showSliders(state);
   showSettings(state);
+  showGame(state);
+  lastGame = state.game;
   if (Date.now() >= errorUntil) {
     setStatus(describe(state), false);
   }
@@ -133,6 +149,21 @@ function onEffect(event) {
   const name = event.target.dataset.name;
   if (name) {
     command("effect " + name);
+  }
+}
+
+function onSnakeStart() {
+  command("game snake start");
+}
+
+function onSnakeStop() {
+  command("game snake stop");
+}
+
+function onSnakePad(event) {
+  const dir = event.target.dataset.dir;
+  if (dir) {
+    command("game snake " + dir);
   }
 }
 
@@ -391,6 +422,9 @@ function onForgetWifi() {
 function bind() {
   $("power").addEventListener("click", onPower);
   $("effects").addEventListener("click", onEffect);
+  $("snake-start").addEventListener("click", onSnakeStart);
+  $("snake-stop").addEventListener("click", onSnakeStop);
+  $("snake-pad").addEventListener("click", onSnakePad);
   for (const id of ["brightness", "speed"]) {
     $(id).addEventListener("change", onSlider(id));
   }
@@ -412,10 +446,15 @@ function bind() {
   $("token-use").addEventListener("click", onUseToken);
 }
 
+/** Ask for the state again. A running game needs a fast poll for the score. */
+function schedule() {
+  const wait = lastGame === "playing" ? GAME_POLL_MS : POLL_MS;
+  setTimeout(() => refresh().then(schedule), wait);
+}
+
 function start() {
   bind();
-  refresh();
-  setInterval(refresh, POLL_MS);
+  refresh().then(schedule);
 }
 
 start();
