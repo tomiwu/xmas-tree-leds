@@ -1,5 +1,6 @@
 //! Firmware. It joins the home Wi-Fi or makes the hotspot. Keep this crate small: put logic in `tree-core`.
 
+mod captive;
 mod http;
 mod nvs;
 mod ota;
@@ -71,6 +72,10 @@ fn main() -> Result<(), EspError> {
     let _server = http::start_server(&engine, &ota)?;
     let _mdns = http::start_mdns()?;
     log::info!("http: server on port 80, mDNS name choinka.local");
+    captive::set_hotspot_active(manager.state().is_hotspot());
+    if let Err(error) = captive::start_dns(&engine) {
+        log::warn!("dns: the captive portal is not available: {error}");
+    }
     let mut state = manager.state();
     log::info!("wifi: {state:?}");
     loop {
@@ -90,6 +95,7 @@ fn main() -> Result<(), EspError> {
         }
         if manager.state() != state {
             state = manager.state();
+            captive::set_hotspot_active(state.is_hotspot());
             log::info!("wifi: {state:?}");
         }
     }

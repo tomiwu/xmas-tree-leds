@@ -46,6 +46,8 @@ pub enum Command {
     Data(DataSpeed),
     /// Set the current limit in milliamperes.
     Current(u16),
+    /// Turn the captive portal of the hotspot on or off.
+    Captive(bool),
     /// Delete the saved map. The tree uses the computed spiral.
     ForgetMap,
     /// Delete the saved Wi-Fi data. The tree restarts and makes the hotspot.
@@ -85,6 +87,8 @@ pub enum ParseError {
     UnknownOrder,
     /// The word after `forget` is not `map` or `wifi`.
     UnknownForgetTarget,
+    /// The switch word is not `on` or `off`.
+    UnknownSwitch,
     /// The word after `game` is not `snake`.
     UnknownGame,
     /// The word after `game snake` is not `start`, `stop`, `left`, `right`, `up` or `down`.
@@ -149,8 +153,16 @@ fn setting_parser(name: &str) -> Option<ArgParser> {
     match name {
         "pixels" => Some(|w| parse_in(w, 1, MAX_PIXELS as u16).map(Command::Pixels)),
         "current" => Some(|w| parse_in(w, CURRENT_MIN_MA, CURRENT_MAX_MA).map(Command::Current)),
+        _ => wire_parser(name),
+    }
+}
+
+/// Return the parser for a setting of the pixel wire or of the network that has one argument.
+fn wire_parser(name: &str) -> Option<ArgParser> {
+    match name {
         "order" => Some(parse_order),
         "data" => Some(parse_data),
+        "captive" => Some(parse_switch),
         _ => None,
     }
 }
@@ -217,6 +229,14 @@ fn parse_data(word: &str) -> Result<Command, ParseError> {
     let khz = parse_in(word, 0, u16::MAX)?;
     let speed = DataSpeed::from_khz(khz).ok_or(ParseError::OutOfRange)?;
     Ok(Command::Data(speed))
+}
+
+fn parse_switch(word: &str) -> Result<Command, ParseError> {
+    match word {
+        "on" => Ok(Command::Captive(true)),
+        "off" => Ok(Command::Captive(false)),
+        _ => Err(ParseError::UnknownSwitch),
+    }
 }
 
 fn parse_forget(words: &mut Words) -> Result<Command, ParseError> {
@@ -330,6 +350,8 @@ mod tests {
         assert_eq!(parse("pixels 1"), Ok(Command::Pixels(1)));
         assert_eq!(parse("pixels 1024"), Ok(Command::Pixels(1024)));
         assert_eq!(parse("order grb"), Ok(Command::Order(ColorOrder::Grb)));
+        assert_eq!(parse("captive on"), Ok(Command::Captive(true)));
+        assert_eq!(parse("captive off"), Ok(Command::Captive(false)));
         assert_eq!(parse("data 800"), Ok(Command::Data(DataSpeed::Khz800)));
         assert_eq!(parse("data 400"), Ok(Command::Data(DataSpeed::Khz400)));
         assert_eq!(parse("current 100"), Ok(Command::Current(100)));
@@ -354,6 +376,8 @@ mod tests {
             ("current 99999999999", ParseError::OutOfRange),
             ("forget", ParseError::MissingArgument),
             ("forget all", ParseError::UnknownForgetTarget),
+            ("captive maybe", ParseError::UnknownSwitch),
+            ("captive", ParseError::MissingArgument),
             ("forget map now", ParseError::ExtraArgument),
         ];
         for (line, error) in cases {
