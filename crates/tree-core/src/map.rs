@@ -68,7 +68,7 @@ pub fn parse_map(bytes: &[u8], count: u16) -> Result<Positions, MapError> {
 /// Return the saved positions. A missing or damaged map, or a map with another
 /// number of positions, gives the computed spiral.
 pub fn load_positions<K: KvStore>(store: &K, count: u16) -> Positions {
-    // The buffer lives on the heap (issue #70: the main task has a small stack).
+    // With the feature `alloc`, the buffer is on the heap (issue #70: the main task has a small stack).
     let mut buf = ByteBuf::zeroed(MAP_MAX);
     store
         .get(MAP_KEY, &mut buf)
