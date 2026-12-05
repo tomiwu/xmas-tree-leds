@@ -24,7 +24,7 @@ Status: planning. See `docs/PRD.md`, `docs/overview.md` and `docs/issues.md`.
 
 1. Copy `.env.example` to `.env`. Fill in the hotspot password. `.env` is not committed.
 2. Install the tools: `rustup`, `espup` 0.19.0, `ldproxy` 0.3.5, `espflash` 4.7.0.
-3. Flash: see `docs/flashing.md` (issue 28).
+3. Flash: see [the flash guide](docs/flashing.md).
 4. Join the Wi-Fi `Choinka`. Open `http://choinka.local` (or `http://192.168.4.1`).
 5. Map the tree: see the mapping page.
 

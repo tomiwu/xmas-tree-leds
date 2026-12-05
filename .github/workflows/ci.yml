@@ -67,6 +67,7 @@ jobs:
       - run: node --test web/app.test.mjs
       - run: scripts/web-size.sh
       - run: scripts/check-image-size.test.sh
+      - run: scripts/package-release.test.sh
 
   coverage:
     name: coverage
