@@ -51,6 +51,17 @@ function showGame(state) {
   $("snake-start").textContent = state.game === "over" ? "Play again" : "Start Snake";
 }
 
+/** Return the command of the scan button. It stops a running scan. */
+function scanLine(scanning) {
+  return scanning ? "scan stop" : "scan start";
+}
+
+function showScan(state) {
+  const button = $("scan-toggle");
+  button.textContent = state.scanning ? "Stop scan" : "Start scan";
+  button.dataset.scanning = String(state.scanning);
+}
+
 function showPower(state) {
   const button = $("power");
   button.textContent = state.on ? "ON" : "OFF";
@@ -111,6 +122,7 @@ function show(state) {
   showSliders(state);
   showSettings(state);
   showGame(state);
+  showScan(state);
   lastGame = state.game;
   if (Date.now() >= errorUntil) {
     setStatus(describe(state), false);
@@ -143,6 +155,10 @@ function refresh() {
 
 function onPower() {
   command($("power").classList.contains("on") ? "off" : "on");
+}
+
+function onScan() {
+  command(scanLine($("scan-toggle").dataset.scanning === "true"));
 }
 
 function onEffect(event) {
@@ -428,6 +444,7 @@ function onForgetWifi() {
 function bind() {
   $("power").addEventListener("click", onPower);
   $("effects").addEventListener("click", onEffect);
+  $("scan-toggle").addEventListener("click", onScan);
   $("snake-start").addEventListener("click", onSnakeStart);
   $("snake-stop").addEventListener("click", onSnakeStop);
   $("snake-pad").addEventListener("click", onSnakePad);

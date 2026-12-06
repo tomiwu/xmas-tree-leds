@@ -5,6 +5,10 @@ inputs:
   chip:
     description: Chip name. Use `esp32` or `esp32s3`.
     required: true
+  wasm-bindgen-version:
+    description: Version of `wasm-bindgen-cli`. It must equal the `wasm-bindgen` crate version.
+    required: false
+    default: "0.2.130"
 
 runs:
   using: composite
@@ -12,6 +16,20 @@ runs:
     - name: Install system packages
       shell: bash
       run: sudo apt-get update && sudo apt-get install -y --no-install-recommends python3-venv libusb-1.0-0 libudev-dev
+
+    # The firmware serves the preview and the mapping page. They need the WASM package.
+    # The root `rust-toolchain.toml` gives the Rust version and the WASM target.
+    - name: Build the WASM package for the page
+      shell: bash
+      env:
+        WASM_BINDGEN_VERSION: ${{ inputs.wasm-bindgen-version }}
+      run: |
+        rustup toolchain install
+        base="wasm-bindgen-${WASM_BINDGEN_VERSION}-x86_64-unknown-linux-musl"
+        curl -fsSL "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/${WASM_BINDGEN_VERSION}/${base}.tar.gz" | tar xz -C "$RUNNER_TEMP"
+        sudo install -m 755 "$RUNNER_TEMP/${base}"/wasm-bindgen* /usr/local/bin/
+        wasm-bindgen --version
+        scripts/wasm-size.sh 153600
 
     - name: Install the Xtensa toolchain
       uses: esp-rs/xtensa-toolchain@v1.6

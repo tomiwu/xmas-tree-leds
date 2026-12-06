@@ -9,6 +9,8 @@
 //! | Method | Path | Answer |
 //! |--------|------|--------|
 //! | GET | `/`, `/app.css`, `/app.js` | A page file (`Body::Page`). |
+//! | GET | `/mapping`, `/preview` and the scripts that they load | A page file. |
+//! | GET | `/pkg/tree_web.js`, `/pkg/tree_web_bg.wasm` | The WASM package of the preview and the mapping page. |
 //! | GET | `/api/state` | The state as JSON. |
 //! | POST | `/api/cmd` | Do the command in the body. The answer is the state. |
 //! | GET | `/api/frame` | The colours as bytes: red, green and blue for each pixel. |
@@ -50,6 +52,7 @@ const BINARY: &str = "application/octet-stream";
 const HTML: &str = "text/html; charset=utf-8";
 const CSS: &str = "text/css; charset=utf-8";
 const JS: &str = "text/javascript; charset=utf-8";
+const WASM: &str = "application/wasm";
 
 /// The HTTP method of a request.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,24 +74,61 @@ pub struct Request<'a> {
     pub authorization: Option<Authorization<'a>>,
 }
 
-/// A file of the control page. The host program has the bytes.
+/// A file of the control page, the mapping page, the preview or the WASM package.
+/// The host program has the bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
     Index,
     Css,
     Js,
+    Mapping,
+    MappingJs,
+    WizardJs,
+    Preview,
+    PreviewJs,
+    WasmJs,
+    Wasm,
 }
 
 impl Page {
+    /// All page files. Each one has a route.
+    pub const ALL: [Self; 10] = [
+        Self::Index,
+        Self::Css,
+        Self::Js,
+        Self::Mapping,
+        Self::MappingJs,
+        Self::WizardJs,
+        Self::Preview,
+        Self::PreviewJs,
+        Self::WasmJs,
+        Self::Wasm,
+    ];
+
+    /// Return the path of the file.
+    pub const fn path(self) -> &'static str {
+        FILES[self as usize].0
+    }
+
     /// Return the `Content-Type` of the file.
     pub const fn content_type(self) -> &'static str {
-        match self {
-            Self::Index => HTML,
-            Self::Css => CSS,
-            Self::Js => JS,
-        }
+        FILES[self as usize].1
     }
 }
+
+/// The path and the `Content-Type` of each page file, in the order of the enum `Page`.
+const FILES: [(&str, &str); Page::ALL.len()] = [
+    ("/", HTML),
+    ("/app.css", CSS),
+    ("/app.js", JS),
+    ("/mapping", HTML),
+    ("/mapping.js", JS),
+    ("/wizard.js", JS),
+    ("/preview", HTML),
+    ("/preview.js", JS),
+    ("/pkg/tree_web.js", JS),
+    ("/pkg/tree_web_bg.wasm", WASM),
+];
 
 /// A buffer for the body of one response. It does not allocate.
 #[derive(Debug, Default)]
@@ -369,12 +409,10 @@ fn token_post<S: PixelSink, K: KvStore>(
 }
 
 fn page_for(method: Method, path: &str) -> Option<Page> {
-    match (method, path) {
-        (Method::Get, "/") => Some(Page::Index),
-        (Method::Get, "/app.css") => Some(Page::Css),
-        (Method::Get, "/app.js") => Some(Page::Js),
-        _ => None,
+    if method != Method::Get {
+        return None;
     }
+    Page::ALL.into_iter().find(|page| page.path() == path)
 }
 
 fn map_api<'a, S: PixelSink, K: KvStore>(
@@ -487,6 +525,9 @@ pub fn read_body<E>(
 }
 
 #[cfg(test)]
+mod page_routes;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::config::Config;
@@ -555,6 +596,13 @@ mod tests {
             ("/", Page::Index, HTML),
             ("/app.css", Page::Css, CSS),
             ("/app.js", Page::Js, JS),
+            ("/mapping", Page::Mapping, HTML),
+            ("/mapping.js", Page::MappingJs, JS),
+            ("/wizard.js", Page::WizardJs, JS),
+            ("/preview", Page::Preview, HTML),
+            ("/preview.js", Page::PreviewJs, JS),
+            ("/pkg/tree_web.js", Page::WasmJs, JS),
+            ("/pkg/tree_web_bg.wasm", Page::Wasm, WASM),
         ] {
             let answer = call(&mut engine, Method::Get, path, b"");
             assert_eq!(answer, (200, content_type, Ok(page)), "{path}");
@@ -1134,6 +1182,7 @@ mod tests {
         assert_eq!(Page::Index.content_type(), HTML);
         assert_eq!(Page::Css.content_type(), CSS);
         assert_eq!(Page::Js.content_type(), JS);
+        assert_eq!(Page::Wasm.content_type(), WASM);
     }
 
     #[test]

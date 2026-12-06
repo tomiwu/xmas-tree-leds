@@ -20,9 +20,12 @@ use crate::nvs::NvsStore;
 use crate::ota::{self, SharedOta};
 use crate::pixels::RmtPixels;
 
-const INDEX_GZ: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/index.html.gz"));
-const APP_CSS_GZ: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/app.css.gz"));
-const APP_JS_GZ: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/app.js.gz"));
+/// The gzip copy of a file that `build.rs` made in `OUT_DIR`.
+macro_rules! gz {
+    ($name:literal) => {
+        include_bytes!(concat!(env!("OUT_DIR"), "/", $name, ".gz"))
+    };
+}
 
 /// The API token from `.env` at build time (see `build.rs`). Empty means no token.
 /// The token that the page saves in flash has priority over it.
@@ -40,9 +43,16 @@ pub type SharedEngine = Arc<Mutex<Engine<RmtPixels, NvsStore>>>;
 
 fn page_gz(page: Page) -> &'static [u8] {
     match page {
-        Page::Index => INDEX_GZ,
-        Page::Css => APP_CSS_GZ,
-        Page::Js => APP_JS_GZ,
+        Page::Index => gz!("index.html"),
+        Page::Css => gz!("app.css"),
+        Page::Js => gz!("app.js"),
+        Page::Mapping => gz!("mapping.html"),
+        Page::MappingJs => gz!("mapping.js"),
+        Page::WizardJs => gz!("wizard.js"),
+        Page::Preview => gz!("preview.html"),
+        Page::PreviewJs => gz!("preview.js"),
+        Page::WasmJs => gz!("tree_web.js"),
+        Page::Wasm => gz!("tree_web_bg.wasm"),
     }
 }
 
