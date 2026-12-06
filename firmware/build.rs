@@ -93,19 +93,35 @@ fn dotenv_value(key: &str, content: &str) -> Option<String> {
         .find(|value| !value.is_empty())
 }
 
-/// The files of the control page. `src/http.rs` embeds the gzip copies.
-const PAGE_FILES: [&str; 3] = ["index.html", "app.css", "app.js"];
+/// The files that the page loads. `src/http.rs` embeds the gzip copies.
+/// The WASM package comes from `scripts/wasm-size.sh`. Run it before this build.
+const PAGE_FILES: [&str; 10] = [
+    "../web/index.html",
+    "../web/app.css",
+    "../web/app.js",
+    "../web/mapping.html",
+    "../web/mapping.js",
+    "../web/wizard.js",
+    "../web/preview.html",
+    "../web/preview.js",
+    "../target/wasm-pkg/tree_web.js",
+    "../target/wasm-pkg/tree_web_bg.wasm",
+];
 
 /// Compress the page files with `gzip` into `OUT_DIR` as `<name>.gz`.
-/// The build stops when `gzip` is missing or fails.
+/// The build stops when a file is missing, when `gzip` is missing or when it fails.
 fn compress_page() {
     let out_dir =
         std::path::PathBuf::from(std::env::var_os("OUT_DIR").expect("cargo sets OUT_DIR"));
-    for name in PAGE_FILES {
-        let source = format!("../web/{name}");
+    for source in PAGE_FILES {
         println!("cargo:rerun-if-changed={source}");
+        assert!(
+            std::path::Path::new(source).is_file(),
+            "missing {source}: run scripts/wasm-size.sh first"
+        );
+        let name = source.rsplit('/').next().expect("a path has a last part");
         let output = std::process::Command::new("gzip")
-            .args(["-9", "-n", "-c", &source])
+            .args(["-9", "-n", "-c", source])
             .output()
             .expect("the tool `gzip` must be installed");
         assert!(output.status.success(), "gzip failed on {source}");

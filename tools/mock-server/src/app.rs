@@ -22,9 +22,7 @@ const WIZARD_JS: &str = include_str!("../../../web/wizard.js");
 const PKG_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/wasm-pkg");
 
 const HTML: &str = "text/html; charset=utf-8";
-const JS: &str = "text/javascript; charset=utf-8";
 const JSON: &str = "application/json";
-const WASM: &str = "application/wasm";
 
 /// The model tree: 500 pixels on a cone of 2 m height. Lengths are in millimetres.
 const TREE: SpiralParams = SpiralParams {
@@ -58,22 +56,39 @@ impl Answer {
     }
 }
 
-/// Return the text of a page file.
-fn page_text(page: Page) -> &'static str {
-    match page {
-        Page::Index => INDEX_HTML,
-        Page::Css => APP_CSS,
-        Page::Js => APP_JS,
+/// The text of each page file, in the order of `Page::ALL`.
+/// The WASM package files are not text: they have `None`.
+const PAGE_TEXTS: [Option<&str>; Page::ALL.len()] = [
+    Some(INDEX_HTML),
+    Some(APP_CSS),
+    Some(APP_JS),
+    Some(MAPPING_HTML),
+    Some(MAPPING_JS),
+    Some(WIZARD_JS),
+    Some(PREVIEW_HTML),
+    Some(PREVIEW_JS),
+    None,
+    None,
+];
+
+fn page_text(page: Page) -> Option<&'static str> {
+    PAGE_TEXTS[page as usize]
+}
+
+/// Answer for a page file. A WASM package file comes from `dir`.
+fn page_answer(page: Page, dir: &Path) -> Answer {
+    match page_text(page) {
+        Some(text) => Answer::new(200, page.content_type(), text),
+        None => read_pkg(dir, page),
     }
 }
 
 impl From<Response<'_>> for Answer {
     fn from(response: Response<'_>) -> Self {
-        let body = match response.body {
-            Body::Page(page) => page_text(page).as_bytes().to_vec(),
-            Body::Bytes(bytes) => bytes.to_vec(),
-        };
-        Self::new(response.status, response.content_type, body)
+        match response.body {
+            Body::Page(page) => page_answer(page, Path::new(PKG_DIR)),
+            Body::Bytes(bytes) => Self::new(response.status, response.content_type, bytes),
+        }
     }
 }
 
@@ -98,48 +113,19 @@ fn api_method(method: &Method) -> api::Method {
     }
 }
 
-/// Return the content type of a WASM package file. Other names give `None`.
-fn pkg_type(name: &str) -> Option<&'static str> {
-    match name {
-        "tree_web.js" => Some(JS),
-        "tree_web_bg.wasm" => Some(WASM),
-        _ => None,
-    }
+/// Answer for a file of the WASM package. The file is in `dir`. A missing file gives 404.
+fn read_pkg(dir: &Path, page: Page) -> Answer {
+    let name = page.path().trim_start_matches("/pkg/");
+    std::fs::read(dir.join(name)).map_or_else(
+        |_| Answer::new(404, JSON, r#"{"error":"not found"}"#),
+        |body| Answer::new(200, page.content_type(), body),
+    )
 }
 
-/// Answer for `/pkg/<name>`. Only the two known names are read from `dir`.
-fn read_pkg(dir: &Path, path: &str) -> Answer {
-    let name = path.trim_start_matches("/pkg/");
-    pkg_type(name)
-        .and_then(|kind| Some((kind, std::fs::read(dir.join(name)).ok()?)))
-        .map_or_else(
-            || Answer::new(404, JSON, r#"{"error":"not found"}"#),
-            |(kind, body)| Answer::new(200, kind, body),
-        )
-}
-
-/// The pages that only this server has. They are not in `tree_core::api`.
-const EXTRA_PAGES: [(&str, &str, &str); 6] = [
-    ("/phone-test", HTML, PHONE_TEST_HTML),
-    ("/preview", HTML, PREVIEW_HTML),
-    ("/preview.js", JS, PREVIEW_JS),
-    ("/mapping", HTML, MAPPING_HTML),
-    ("/mapping.js", JS, MAPPING_JS),
-    ("/wizard.js", JS, WIZARD_JS),
-];
-
-/// Answer for a page that only this server has. Other requests give `None`.
+/// The page that only this server has. It is not in `tree_core::api`.
 fn extra_answer(method: &Method, path: &str) -> Option<Answer> {
-    if *method != Method::Get {
-        return None;
-    }
-    if path.starts_with("/pkg/") {
-        return Some(read_pkg(Path::new(PKG_DIR), path));
-    }
-    EXTRA_PAGES
-        .iter()
-        .find(|(name, _, _)| *name == path)
-        .map(|&(_, kind, text)| Answer::new(200, kind, text))
+    (*method == Method::Get && path == "/phone-test")
+        .then(|| Answer::new(200, HTML, PHONE_TEST_HTML))
 }
 
 /// Write a log line for a request that the token check denies.
@@ -223,6 +209,7 @@ mod tests {
     use tree_core::EFFECTS;
 
     const CSS: &str = "text/css; charset=utf-8";
+    const JS: &str = "text/javascript; charset=utf-8";
     const BINARY: &str = "application/octet-stream";
     const T0: u64 = 100_000;
 
@@ -480,19 +467,22 @@ mod tests {
     }
 
     #[test]
-    fn pkg_serves_only_the_two_known_files() {
+    fn pkg_files_come_from_the_folder() {
         let dir = std::env::temp_dir().join(format!("mock-pkg-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("tree_web_bg.wasm"), b"wasm").unwrap();
-        std::fs::write(dir.join("secret.txt"), b"no").unwrap();
-        let wasm = read_pkg(&dir, "/pkg/tree_web_bg.wasm");
-        assert_eq!((wasm.status, wasm.content_type), (200, WASM));
+        let wasm = page_answer(Page::Wasm, &dir);
+        assert_eq!((wasm.status, wasm.content_type), (200, "application/wasm"));
         assert_eq!(wasm.body, b"wasm");
-        assert_eq!(read_pkg(&dir, "/pkg/tree_web.js").status, 404);
-        assert_eq!(read_pkg(&dir, "/pkg/secret.txt").status, 404);
-        assert_eq!(read_pkg(&dir, "/pkg/../secret.txt").status, 404);
+        assert_eq!(page_answer(Page::WasmJs, &dir).status, 404);
         std::fs::remove_dir_all(&dir).unwrap();
-        assert_eq!(get(&mut App::new(), "/pkg/other").status, 404);
+    }
+
+    #[test]
+    fn pkg_serves_only_the_known_paths() {
+        let mut app = App::new();
+        assert_eq!(get(&mut app, "/pkg/other").status, 404);
+        assert_eq!(get(&mut app, "/pkg/../secret.txt").status, 404);
     }
 
     /// The preview must draw the frame that the controller sends. The test uses

@@ -45,6 +45,9 @@ The routes are in `tree_core::api`. The firmware (`EspHttpServer`) and `tools/mo
 | Method | Path | Answer |
 |--------|------|--------|
 | GET | `/`, `/app.css`, `/app.js` | The control page. The firmware sends gzip. |
+| GET | `/mapping`, `/mapping.js`, `/wizard.js` | The mapping page. The firmware sends gzip. |
+| GET | `/preview`, `/preview.js` | The 3D preview. The firmware sends gzip. |
+| GET | `/pkg/tree_web.js`, `/pkg/tree_web_bg.wasm` | The WASM package of the preview and the mapping page. The firmware sends gzip. |
 | GET | `/api/state` | The state and the effect list as JSON. |
 | POST | `/api/cmd` | Does the command in the body (at most 1024 bytes). The answer is the state. A bad command gives 400. |
 | GET | `/api/frame` | The colours: red, green and blue bytes for each pixel. |
@@ -55,6 +58,8 @@ The routes are in `tree_core::api`. The firmware (`EspHttpServer`) and `tools/mo
 | POST | `/api/ota` | The firmware file (an app image for the same chip). The firmware streams it to the other slot. The answer is 200 and the tree restarts. |
 
 With an API token, each request that is not a GET and is under `/api/` needs the header `Authorization: Bearer <token>`. See `docs/api.md`.
+
+The main page has a button "Start scan" or "Stop scan". It sends `scan start` or `scan stop` to `/api/cmd`. It also has links to `/mapping` and `/preview`. All files are in the firmware image, thus the mapping flow works with no internet. `firmware/build.rs` compresses the WASM package from `target/wasm-pkg`. Run `scripts/wasm-size.sh` before a firmware build. The CI action `.github/actions/firmware` does this step.
 
 The ESP32 also answers to `choinka.local` (mDNS).
 
