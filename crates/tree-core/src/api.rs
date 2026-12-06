@@ -21,6 +21,7 @@
 use core::fmt::{self, Write};
 
 use crate::auth::{AuthError, Authorization, Decision};
+use crate::buf::{ByteBuf, ByteOps};
 use crate::command::ParseError;
 use crate::config::Config;
 use crate::dns::PORTAL_URL;
@@ -92,7 +93,7 @@ impl Page {
 /// A buffer for the body of one response. It does not allocate.
 #[derive(Debug, Default)]
 pub struct Buffer {
-    bytes: heapless::Vec<u8, RESPONSE_MAX>,
+    bytes: ByteBuf,
 }
 
 impl Buffer {
@@ -110,15 +111,14 @@ impl Buffer {
         &mut self,
         write: impl FnOnce(&mut [u8]) -> Result<usize, StorageError>,
     ) -> fmt::Result {
-        // The buffer is empty or smaller than `RESPONSE_MAX`. The resize cannot fail.
-        self.bytes.resize_default(RESPONSE_MAX).ok();
+        self.bytes.reset_zeroed(RESPONSE_MAX);
         let length = write(&mut self.bytes).map_err(|_| fmt::Error)?;
         self.bytes.truncate(length);
         Ok(())
     }
 
     fn push(&mut self, bytes: &[u8]) -> fmt::Result {
-        self.bytes.extend_from_slice(bytes).map_err(|_| fmt::Error)
+        self.bytes.add_bytes(bytes).then_some(()).ok_or(fmt::Error)
     }
 }
 
@@ -758,13 +758,27 @@ mod tests {
         let cases = [
             (damaged, 400, r#"{"error":"BadMap"}"#),
             (map_record(2), 400, r#"{"error":"WrongCount"}"#),
-            (std::vec![0; 4097], 413, r#"{"error":"TooLong"}"#),
+            (std::vec![0; MAP_MAX + 1], 413, r#"{"error":"TooLong"}"#),
         ];
         for (body, status, text) in cases {
             let answer = map_call(&mut engine, Method::Post, &body);
             assert_eq!(answer, (status, text.as_bytes().to_vec()));
         }
         assert!(engine.store_mut().entries.is_empty());
+    }
+
+    #[test]
+    fn a_map_for_750_pixels_is_imported_and_read_back() {
+        let mut engine = engine();
+        let config = Config {
+            pixel_count: 750,
+            ..Config::default()
+        };
+        engine.set_config(config).unwrap();
+        let record = map_record(750);
+        let (status, body) = map_call(&mut engine, Method::Post, &record);
+        assert_eq!((status, body.as_slice()), (200, &br#"{"ok":true}"#[..]));
+        assert_eq!(map_call(&mut engine, Method::Get, b""), (200, record));
     }
 
     #[test]
@@ -802,7 +816,7 @@ mod tests {
     }
 
     #[test]
-    fn a_map_that_is_too_large_for_the_buffer_gives_500() {
+    fn the_largest_map_fits_the_buffer() {
         let mut engine = engine();
         let config = Config {
             pixel_count: MAX_PIXELS as u16,
@@ -810,7 +824,8 @@ mod tests {
         };
         engine.set_config(config).unwrap();
         engine.clear_map().unwrap();
-        assert_eq!(map_call(&mut engine, Method::Get, b"").0, 500);
+        let (status, body) = map_call(&mut engine, Method::Get, b"");
+        assert_eq!((status, body.len()), (200, positions_len(MAX_PIXELS)));
     }
 
     #[test]

@@ -315,6 +315,9 @@ function readMapFile(text) {
   return file.positions;
 }
 
+/** The tree stores a map for this number of pixels at most. It is `MAX_PIXELS` in `tree-core`. */
+const MAP_PIXELS_MAX = 1024;
+
 function checkPosition(position, index) {
   const good = (v) => Number.isInteger(v) && v >= I16_MIN && v <= I16_MAX;
   if (!Array.isArray(position) || position.length !== 3 || !position.every(good)) {
@@ -325,6 +328,9 @@ function checkPosition(position, index) {
 /** Return the map record for `POST /api/map`. Throw an Error when the file is not good. */
 function jsonToMap(text, pixels) {
   const positions = readMapFile(text);
+  if (positions.length > MAP_PIXELS_MAX) {
+    throw new Error("The file has " + positions.length + " positions. The tree stores at most " + MAP_PIXELS_MAX + ".");
+  }
   if (positions.length !== pixels) {
     throw new Error("The file has " + positions.length + " positions. The tree has " + pixels + " pixels.");
   }
