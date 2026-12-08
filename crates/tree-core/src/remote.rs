@@ -249,7 +249,7 @@ fn parse_fields(line: &str) -> Result<Fields<'_>, RemoteError> {
 
 /// Start the HMAC with the MAC input `v1\n<key_id>\n<counter>\n<command>`.
 fn start_mac(key: &[u8], key_id: &str, counter: &str, command: &str) -> HmacSha256 {
-    let mut mac = HmacSha256::new_from_slice(key).unwrap_or_else(|_| unreachable!());
+    let mut mac = HmacSha256::new_from_slice(key).expect("HMAC accepts keys of any length");
     for part in ["v1\n", key_id, "\n", counter, "\n", command] {
         mac.update(part.as_bytes());
     }
@@ -407,6 +407,15 @@ mod tests {
             seal(1, 1, "effect solid"),
             format!("v1 1 1 {MAC_1} effect solid")
         );
+    }
+
+    #[test]
+    fn seal_and_open_use_the_second_vector() {
+        let mut out = [0u8; ENVELOPE_MAX];
+        let len = seal_envelope(1, 42, "brightness 60", &KEY_A, &mut out).unwrap();
+        let line = core::str::from_utf8(&out[..len]).unwrap();
+        assert_eq!(line, format!("v1 1 42 {MAC_2} brightness 60"));
+        assert_eq!(open_with(line, KEY_A, &mut counters()), Ok(42));
     }
 
     #[test]
