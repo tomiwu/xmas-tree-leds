@@ -48,6 +48,8 @@ The token is plain text on the network (HTTP, not HTTPS). Use it on a trusted Wi
 
 The tree can get signed commands from a relay (ADR 0003). The board connects out over WebSocket with TLS. It opens no port.
 
+For the setup steps and for how the bot sends a change, see [the remote control guide](remote.md).
+
 - `POST /api/remote-url` saves the relay URL from the body. The URL starts with `wss://` and has 128 bytes at most. An empty body deletes it. A bad URL gives status 400 with `BadRemoteUrl`.
 - `POST /api/remote-key` saves the shared key from the body: 64 hex characters (32 bytes). An empty body deletes it. A bad key gives status 400 with `BadRemoteKey`.
 - Both routes need the Bearer token when a token is set.
