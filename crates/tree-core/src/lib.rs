@@ -31,6 +31,7 @@ pub mod ota;
 pub mod playlist;
 pub mod ports;
 pub mod power;
+pub mod remote;
 pub mod scan;
 pub mod schedule;
 pub mod snake;
@@ -74,6 +75,9 @@ pub use ota::{
 pub use playlist::{MAX_AUTO_SECONDS, Playlist};
 pub use ports::{Clock, KvStore, PixelSink, StoreError, WallClock, WireSink};
 pub use power::{SOFT_START_MS, effective_percent, estimate_ma, limit_power, soft_start_percent};
+pub use remote::{
+    CounterStore, Envelope, KeyRing, RemoteError, RemoteKey, open_envelope, seal_envelope,
+};
 pub use scan::{Scan, ScanPhase};
 pub use schedule::{
     MINUTES_PER_DAY, SCHEDULE_KEY, SCHEDULE_LEN, Schedule, ScheduleStatus, TIME_ZONE,
