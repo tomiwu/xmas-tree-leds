@@ -6,6 +6,7 @@ members = [
     "crates/tree-web",
     "tools/mock-server",
     "tools/qr",
+    "tools/tree-map",
 ]
 exclude = ["firmware"]
 
