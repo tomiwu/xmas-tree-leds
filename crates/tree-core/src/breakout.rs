@@ -236,7 +236,7 @@ impl Breakout {
     fn hit_block(&mut self, cell: u8) {
         self.blocks.remove(cell);
         self.score += 1;
-        if self.side_entry() {
+        if self.side_entry(cell) {
             self.dx = -self.dx;
         } else {
             self.dy = -self.dy;
@@ -244,13 +244,11 @@ impl Breakout {
         self.check_won();
     }
 
-    /// Return `true` when the ball entered the block from the side. This is the case
-    /// when the cell at the side has a block and the cell above or below has none.
-    fn side_entry(&self) -> bool {
-        let Some(row) = self.row.checked_add_signed(isize::from(self.dy)) else {
-            return false;
-        };
-        let col = side_col(self.col, self.dx);
+    /// Return `true` when the ball entered the block `cell` from the side. This is the
+    /// case when the cell at the side of the ball has a block and the cell above or
+    /// below the ball has none.
+    fn side_entry(&self, cell: u8) -> bool {
+        let (col, row) = (usize::from(cell) % COLS, usize::from(cell) / COLS);
         self.dx != 0 && self.has_block(col, self.row) && !self.has_block(self.col, row)
     }
 
@@ -284,6 +282,7 @@ impl Breakout {
         self.score
     }
 
+    /// Return the state of the game: playing, over or won.
     pub fn phase(&self) -> BreakoutPhase {
         self.phase
     }
@@ -421,7 +420,7 @@ mod tests {
 
     #[test]
     fn the_ball_bounces_from_the_paddle_by_the_hit_point() {
-        let cases = [(9, 0, -1), (10, 0, 1), (11, 0, 1), (9, 1, 1), (9, 2, 1)];
+        let cases = [(9, 0, -1), (10, 0, 1), (11, 0, 1), (9, 1, 1), (12, -1, 1)];
         for (col, dx, expected) in cases {
             let mut game = game();
             ball_at(&mut game, col, 1, dx, -1);
@@ -498,6 +497,17 @@ mod tests {
         ball_at(&mut game, 3, 7, 1, 1);
         game.step();
         assert_eq!(game.velocity(), (1, -1));
+    }
+
+    #[test]
+    fn a_hit_with_blocks_at_the_side_and_above_reverses_dy() {
+        let mut game = game();
+        only_blocks(&mut game, &[(4, 7), (3, 8), (4, 8)]);
+        ball_at(&mut game, 3, 7, 1, 1);
+        game.step();
+        assert!(!game.blocks().contains(cell_of(4, 8)));
+        assert_eq!(game.velocity(), (1, -1));
+        assert_eq!(game.ball(), cell_of(3, 7));
     }
 
     #[test]
