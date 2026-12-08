@@ -106,7 +106,7 @@ At full white, an estimate for a 5 V pixel is 60 mA, that is 0.3 W. This is an e
 - **Keep pixels visible from the outside.** Rest each node on the outer face of a branch. Do not push pixels into the centre of the tree. Hidden pixels become black holes in the camera map and make the effects look uneven.
 - **Even density.** Keep turn spacing `d` as constant as you can. Avoid crossing the wire over an earlier turn. If two pixels sit in the same place, the map will merge them.
 - **Mark the string ends.** Put a small tag on pixel 0, on the last pixel of each string, and on each power-injection join. This helps if a string fails or if you remap later.
-- **For the mapping session:** see `docs/PRD.md`, section 8. Put the phone on a tripod, 4 m to 6 m from the tree, in portrait mode, in a dark room. The ESP32 lights one pixel at a time. Record a video. Do not move the phone during one video. Turn the tree by 90 degrees between the videos. Do four views.
+- **For the mapping session:** see `docs/PRD.md`, section 8. Put the phone on a tripod, 4 m to 6 m from the tree, in portrait mode, in a dark room. The ESP32 lights one pixel at a time. Record a video. Do not move the phone during one video. Turn the tree by 90 degrees between the videos. Do four views. To turn the videos into a map file, see [the mapping tool guide](mapping-cli.md).
 - **Do not cut the factory pitch.** If a branch gap is wider than `p`, add a small hidden loop behind the branch rather than stretching the wire, so that the map stays linear along the string.
 
 ## 7. Calculation block (fill after you have the product data)

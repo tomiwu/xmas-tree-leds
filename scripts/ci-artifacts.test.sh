@@ -35,6 +35,21 @@ check_chip() {
     [ "$(grep -c "retention-days: 30" <<<"$text")" -eq 2 ] || fail "$chip: both uploads need retention-days 30"
 }
 
+# The job tree-map-macos is not required. It builds on a pull request and uploads on a push (issue 87).
+check_tree_map() {
+    local text
+    text="$(job_text tree-map-macos)"
+    [ -n "$text" ] || fail "the job tree-map-macos is missing"
+    grep -q "runs-on: macos-14\$" <<<"$text" || fail "tree-map-macos: it must run on macos-14"
+    grep -q "uses: ./.github/actions/tree-map-macos\$" <<<"$text" || fail "tree-map-macos: the build action is missing"
+    grep -q "name: tree-map-macos\$" <<<"$text" || fail "tree-map-macos: the artifact name is wrong"
+    grep -q "path: dist/tree-map\$" <<<"$text" || fail "tree-map-macos: the artifact path is wrong"
+    [ "$(grep -c "if: github.event_name == 'push'" <<<"$text")" -eq 1 ] ||
+        fail "tree-map-macos: the upload must run on push only"
+    [ "$(grep -c "retention-days: 30" <<<"$text")" -eq 1 ] || fail "tree-map-macos: the upload needs retention-days 30"
+}
+
 check_chip esp32
 check_chip esp32s3
+check_tree_map
 echo "ci artifacts test passed"
