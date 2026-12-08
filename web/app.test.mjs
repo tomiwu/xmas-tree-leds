@@ -16,7 +16,7 @@ const page = {
 };
 vm.createContext(page);
 vm.runInContext(readFileSync(new URL("./app.js", import.meta.url), "utf8"), page);
-const { crc32, mapToJson, jsonToMap, fetchMap, scoreText, scanLine, gameLine, holdAction, sendPaddle } = page;
+const { crc32, mapToJson, jsonToMap, fetchMap, scoreText, scanLine, gameLine, wallsLine, wallsOn, holdAction, sendPaddle } = page;
 
 /** The record that `encode_positions` of `tree-core` gives for these positions. Same bytes as in `map.rs`. */
 const RECORD_HEX = "d00102000100feff03002c0170fef401f98cd6ec";
@@ -150,4 +150,15 @@ test("a release goes to the tree only after the hold is done", async () => {
 test("the scan button starts a scan, or stops a scan that runs", () => {
   assert.equal(scanLine(false), "scan start");
   assert.equal(scanLine(true), "scan stop");
+});
+
+test("the Walls switch sends the walls command", () => {
+  assert.equal(wallsLine(true), "game snake walls on");
+  assert.equal(wallsLine(false), "game snake walls off");
+});
+
+test("the Walls switch reads the saved state", () => {
+  assert.equal(wallsOn({ walls: "on" }), true);
+  assert.equal(wallsOn({ walls: "off" }), false);
+  assert.equal(wallsOn({}), false);
 });

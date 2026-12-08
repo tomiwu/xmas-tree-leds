@@ -61,7 +61,18 @@ function startLabel(state, play, name) {
   return finished ? "Play again" : "Start " + name;
 }
 
+/** Return the command line of the Walls switch. */
+function wallsLine(on) {
+  return gameLine("snake", "walls " + (on ? "on" : "off"));
+}
+
+/** Return true when the saved state has the Snake walls on. */
+function wallsOn(state) {
+  return state.walls === "on";
+}
+
 function showGame(state) {
+  $("snake-walls").checked = wallsOn(state);
   $("score-out").textContent = scoreOf(state, "snake");
   $("snake-start").textContent = startLabel(state, "snake", "Snake");
   $("breakout-out").textContent = scoreOf(state, "breakout");
@@ -200,6 +211,10 @@ function onEffect(event) {
 
 function onGame(game, action) {
   return () => command(gameLine(game, action));
+}
+
+function onWalls(event) {
+  command(wallsLine(event.target.checked));
 }
 
 function onSnakePad(event) {
@@ -537,6 +552,7 @@ function bind() {
   document.querySelectorAll("#breakout-pad button").forEach(bindHold);
   window.addEventListener("blur", onBlur);
   $("snake-pad").addEventListener("click", onSnakePad);
+  $("snake-walls").addEventListener("change", onWalls);
   for (const id of ["brightness", "speed"]) {
     $(id).addEventListener("change", onSlider(id));
   }
