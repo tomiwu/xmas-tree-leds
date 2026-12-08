@@ -21,10 +21,14 @@ const VERSION: u8 = 1;
 /// Magic byte, version byte and CRC-32.
 const OVERHEAD: usize = 6;
 const CRC_LEN: usize = 4;
-const CONFIG_PAYLOAD_LEN: usize = 10 + NAME_MAX;
+const CONFIG_PAYLOAD_LEN: usize = 11 + NAME_MAX;
+/// The config payload size before the Snake walls flag. The flag is the last byte.
+const CAPTIVE_CONFIG_PAYLOAD_LEN: usize = 10 + NAME_MAX;
 /// The config payload size before the captive portal flag. The name starts at byte 9.
-/// The decoder reads this layout, so an update keeps the saved settings.
+/// The decoder reads the old layouts, so an update keeps the saved settings.
 const OLD_CONFIG_PAYLOAD_LEN: usize = 9 + NAME_MAX;
+/// The offset of the Snake walls flag in the config payload.
+const WALLS_AT: usize = 10 + NAME_MAX;
 const POSITION_LEN: usize = 6;
 const COUNT_LEN: usize = 2;
 
@@ -128,25 +132,35 @@ pub fn encode_config(config: &Config, out: &mut [u8]) -> Result<usize, StorageEr
         p[8] = config.brightness_cap;
         p[9] = u8::from(config.captive_portal);
         p[10..10 + config.name.len()].copy_from_slice(config.name.as_bytes());
+        p[WALLS_AT] = u8::from(config.snake_walls);
     })
 }
 
 /// Return the payload of a config record as a fixed-size array.
-/// An old payload gets the captive portal flag on.
+/// An old payload gets the captive portal flag on and the Snake walls flag off.
 fn config_payload(bytes: &[u8]) -> Result<[u8; CONFIG_PAYLOAD_LEN], StorageError> {
     let payload = read_record(bytes, CONFIG_MAGIC)?;
     match payload.len() {
         OLD_CONFIG_PAYLOAD_LEN => Ok(upgrade_payload(payload)),
+        CAPTIVE_CONFIG_PAYLOAD_LEN => Ok(widen_payload(payload)),
         _ => payload.try_into().map_err(|_| StorageError::BadLength),
     }
 }
 
 /// Move the name of an old payload one byte up and set the captive portal flag.
+/// The Snake walls flag is off.
 fn upgrade_payload(old: &[u8]) -> [u8; CONFIG_PAYLOAD_LEN] {
     let mut p = [0u8; CONFIG_PAYLOAD_LEN];
     p[..9].copy_from_slice(&old[..9]);
     p[9] = 1;
-    p[10..].copy_from_slice(&old[9..]);
+    p[10..10 + NAME_MAX].copy_from_slice(&old[9..]);
+    p
+}
+
+/// Add the Snake walls flag (off) to a payload that has the captive portal flag.
+fn widen_payload(old: &[u8]) -> [u8; CONFIG_PAYLOAD_LEN] {
+    let mut p = [0u8; CONFIG_PAYLOAD_LEN];
+    p[..old.len()].copy_from_slice(old);
     p
 }
 
@@ -168,7 +182,7 @@ fn parse_count(p: &[u8; CONFIG_PAYLOAD_LEN]) -> Result<u16, StorageError> {
 }
 
 fn parse_name(p: &[u8; CONFIG_PAYLOAD_LEN]) -> Result<heapless::String<NAME_MAX>, StorageError> {
-    let raw = p[10..].get(..usize::from(p[7]));
+    let raw = p[10..WALLS_AT].get(..usize::from(p[7]));
     raw.and_then(|b| core::str::from_utf8(b).ok())
         .and_then(|s| heapless::String::try_from(s).ok())
         .ok_or(StorageError::InvalidField)
@@ -186,6 +200,7 @@ pub fn decode_config(bytes: &[u8]) -> Result<Config, StorageError> {
         brightness_cap: p[8],
         wifi_mode,
         captive_portal: p[9] != 0,
+        snake_walls: p[WALLS_AT] != 0,
         name: parse_name(p)?,
     })
 }
@@ -259,6 +274,7 @@ mod tests {
             brightness_cap: 80,
             wifi_mode: WifiMode::Station,
             captive_portal: false,
+            snake_walls: true,
             name: heapless::String::try_from("tree").unwrap(),
         }
     }
@@ -362,16 +378,44 @@ mod tests {
     }
 
     #[test]
-    fn an_old_config_record_keeps_the_settings() {
+    fn walls_flag_is_stored_in_the_last_byte() {
+        let (mut buf, _) = encoded_config();
+        assert_eq!(buf[2 + WALLS_AT], 1);
+        buf[2 + WALLS_AT] = 0;
+        reseal(&mut buf);
+        assert!(!decode_config(&buf).unwrap().snake_walls);
+    }
+
+    /// Return a record that has the payload `payload`.
+    fn record_with(payload: &[u8]) -> std::vec::Vec<u8> {
+        let mut record = std::vec![CONFIG_MAGIC, VERSION];
+        record.extend_from_slice(payload);
+        record.extend_from_slice(&crc32(&record).to_le_bytes());
+        record
+    }
+
+    #[test]
+    fn a_record_without_the_walls_flag_loads_as_walls_off() {
         let (buf, _) = encoded_config();
-        let mut old = std::vec::Vec::from(&buf[..2 + 9]);
-        old.extend_from_slice(&buf[2 + 10..CONFIG_LEN - CRC_LEN]);
-        old.extend_from_slice(&crc32(&old).to_le_bytes());
+        let old = record_with(&buf[2..2 + CAPTIVE_CONFIG_PAYLOAD_LEN]);
         let expected = Config {
-            captive_portal: true,
+            snake_walls: false,
             ..sample_config()
         };
         assert_eq!(decode_config(&old), Ok(expected));
+    }
+
+    #[test]
+    fn an_old_config_record_keeps_the_settings() {
+        let (buf, _) = encoded_config();
+        let mut payload = std::vec::Vec::from(&buf[2..2 + 9]);
+        payload.extend_from_slice(&buf[2 + 10..2 + WALLS_AT]);
+        let expected = Config {
+            captive_portal: true,
+            snake_walls: false,
+            ..sample_config()
+        };
+        assert_eq!(decode_config(&record_with(&payload)), Ok(expected));
     }
 
     #[test]
@@ -383,7 +427,7 @@ mod tests {
 
     #[test]
     fn config_decode_rejects_invalid_fields() {
-        // Payload offsets: 0 count, 2 order, 3 speed, 6 wifi, 7 name length, 8 cap, 9 captive, 10 name.
+        // Payload offsets: 0 count, 2 order, 3 speed, 6 wifi, 7 name length, 8 cap, 9 captive, 10 name, 42 walls.
         let cases: [(usize, u8); 5] = [(2, 9), (3, 9), (6, 9), (7, 33), (10, 0xFF)];
         for (offset, value) in cases {
             let (mut buf, _) = encoded_config();
@@ -572,6 +616,7 @@ mod tests {
             current in any::<u16>(),
             cap in any::<u8>(),
             captive in any::<bool>(),
+            walls in any::<bool>(),
             name in "[a-zA-Z0-9 \u{105}\u{142}]{0,10}",
         ) {
             let config = Config {
@@ -582,6 +627,7 @@ mod tests {
                 brightness_cap: cap,
                 wifi_mode: WifiMode::from_u8(wifi).unwrap(),
                 captive_portal: captive,
+                snake_walls: walls,
                 name: heapless::String::try_from(name.as_str()).unwrap(),
             };
             let mut buf = [0u8; CONFIG_LEN];

@@ -79,13 +79,14 @@ impl Game {
         }
     }
 
-    /// Move the snake when the step time is over at `now_ms`.
-    pub fn tick(&mut self, now_ms: u64) {
+    /// Move the snake when the step time is over at `now_ms`. `walls` is the
+    /// Snake walls setting. The setting applies at each move.
+    pub fn tick(&mut self, now_ms: u64, walls: bool) {
         let due = now_ms.saturating_sub(self.last_ms) >= step_ms(self.snake.len());
         if self.phase != GamePhase::Playing || !due {
             return;
         }
-        self.snake.step();
+        self.snake.step(walls);
         self.last_ms = now_ms;
         if self.snake.is_over() {
             self.phase = GamePhase::Over;
@@ -147,7 +148,7 @@ mod tests {
         let mut now = 1000;
         while game.phase() == GamePhase::Playing {
             now += 500;
-            game.tick(now);
+            game.tick(now, false);
         }
     }
 
@@ -170,9 +171,9 @@ mod tests {
     fn the_snake_waits_for_the_step_time() {
         let mut game = started();
         let before = game.snake.head();
-        game.tick(1000 + START_STEP_MS - 1);
+        game.tick(1000 + START_STEP_MS - 1, false);
         assert_eq!(game.snake.head(), before);
-        game.tick(1000 + START_STEP_MS);
+        game.tick(1000 + START_STEP_MS, false);
         assert_ne!(game.snake.head(), before);
     }
 
@@ -182,7 +183,7 @@ mod tests {
         run_into_the_wall(&mut game);
         assert_eq!(game.phase(), GamePhase::Over);
         let head = game.snake.head();
-        game.tick(1_000_000);
+        game.tick(1_000_000, false);
         assert_eq!(game.snake.head(), head);
         game.start(PIXELS, 2_000_000);
         assert_eq!(game.phase(), GamePhase::Playing);
@@ -205,7 +206,7 @@ mod tests {
         let mut game = started();
         game.stop();
         assert_eq!(game.phase(), GamePhase::Off);
-        game.tick(1_000_000);
+        game.tick(1_000_000, false);
         assert_eq!(game.snake.len(), 3);
     }
 
@@ -272,7 +273,7 @@ mod tests {
             }
             steer_to(&mut game, col, row);
             now += 500;
-            game.tick(now);
+            game.tick(now, false);
         }
         assert_eq!(game.score(), 1);
         assert!(step_ms(game.snake.len()) < START_STEP_MS);

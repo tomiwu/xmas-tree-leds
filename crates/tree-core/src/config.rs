@@ -86,6 +86,9 @@ pub struct Config {
     /// The captive portal switch. When it is true, the hotspot answers every DNS
     /// name with its own address and redirects unknown pages to `/`.
     pub captive_portal: bool,
+    /// The Snake walls switch. When it is true, a move off the grid in any
+    /// direction ends the game. When it is false, the columns wrap around the tree.
+    pub snake_walls: bool,
     /// The device name. It has at most `NAME_MAX` bytes.
     pub name: heapless::String<NAME_MAX>,
 }
@@ -107,6 +110,7 @@ impl Default for Config {
             brightness_cap: 100,
             wifi_mode: WifiMode::default(),
             captive_portal: true,
+            snake_walls: false,
             name: heapless::String::try_from("choinka").unwrap_or_default(),
         }
     }
@@ -145,6 +149,7 @@ mod tests {
         assert!(config.pixel_count_is_valid());
         assert_eq!(config.name.as_str(), "choinka");
         assert!(config.captive_portal);
+        assert!(!config.snake_walls);
     }
 
     #[test]

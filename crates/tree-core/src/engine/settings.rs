@@ -23,8 +23,15 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
         match command {
             Command::Order(order) => Some(self.change_config(|c| c.color_order = order)),
             Command::Data(speed) => Some(self.change_config(|c| c.data_speed = speed)),
-            Command::Captive(on) => Some(self.change_config(|c| c.captive_portal = on)),
             Command::Current(ma) => Some(self.change_config(|c| c.current_limit_ma = ma)),
+            other => self.apply_switch_setting(other),
+        }
+    }
+
+    fn apply_switch_setting(&mut self, command: Command) -> Option<Result<(), ParseError>> {
+        match command {
+            Command::Captive(on) => Some(self.change_config(|c| c.captive_portal = on)),
+            Command::SnakeWalls(on) => Some(self.change_config(|c| c.snake_walls = on)),
             _ => None,
         }
     }
@@ -157,6 +164,17 @@ mod tests {
     }
 
     #[test]
+    fn the_walls_setting_is_saved_and_restart_safe() {
+        let mut engine = engine();
+        assert!(!engine.config().snake_walls);
+        engine.execute_line("game snake walls on").unwrap();
+        assert!(engine.config().snake_walls);
+        assert!(saved_config(&engine).snake_walls);
+        engine.execute_line("game snake walls off").unwrap();
+        assert!(!saved_config(&engine).snake_walls);
+    }
+
+    #[test]
     fn forget_map_uses_the_spiral() {
         let mut engine = engine();
         engine.execute_line("forget map").unwrap();
@@ -186,6 +204,7 @@ mod tests {
             "data 400",
             "current 900",
             "captive off",
+            "game snake walls on",
             "forget map",
             "forget wifi",
         ] {
