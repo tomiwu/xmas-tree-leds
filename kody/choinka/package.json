@@ -1,0 +1,15 @@
+{
+  "name": "@tomiwu/choinka",
+  "version": "0.1.0",
+  "description": "Relay for the xmas-tree-leds board. It signs commands and pushes them over WebSocket.",
+  "type": "module",
+  "private": true,
+  "engines": { "node": ">=22.18" },
+  "kody": {
+    "app": { "entry": "./src/app.ts" }
+  },
+  "realtime": { "anonymous": "two-way" },
+  "scripts": {
+    "test": "node --experimental-strip-types --disable-warning=ExperimentalWarning --test test/*.test.ts"
+  }
+}

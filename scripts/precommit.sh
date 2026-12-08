@@ -45,6 +45,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 echo "==> 3/8 test"
 cargo test --workspace
 node --test web/app.test.mjs
+scripts/kody-tests.sh
 scripts/loop-tests.sh
 
 echo "==> 4/8 coverage"
