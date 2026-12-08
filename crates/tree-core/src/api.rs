@@ -346,7 +346,7 @@ fn write_state(
 fn state<'a, S: PixelSink, K: KvStore>(engine: &Engine<S, K>, out: &'a mut Buffer) -> Response<'a> {
     let written = write_state(
         out,
-        &engine.status(),
+        &engine.shown_status(),
         engine.config(),
         engine.frame().pixels().len(),
         engine.now_ms(),
@@ -1287,15 +1287,19 @@ mod tests {
         assert_eq!(url, (200, String::from(r#"{"ok":true}"#)));
         assert_eq!(post_to(&mut engine, "/api/remote-key", KEY_HEX).0, 200);
         let state = get(&mut engine, "/api/state").2;
-        assert!(state.ends_with(r#""remote_url_set":true,"remote_key_set":true,"remote":"off"}"#));
+        assert!(
+            state.ends_with(r#""remote_url_set":true,"remote_key_set":true,"remote":"offline"}"#)
+        );
         assert!(!state.contains("relay.test") && !state.contains(KEY_HEX));
     }
 
     #[test]
     fn the_state_has_the_remote_field_with_each_value() {
         let mut engine = engine();
+        post_to(&mut engine, "/api/remote-url", "wss://relay.test/ws/board");
+        post_to(&mut engine, "/api/remote-key", KEY_HEX);
         for (state, name) in [
-            (RemoteState::Off, "off"),
+            (RemoteState::Off, "offline"),
             (RemoteState::Connecting, "connecting"),
             (RemoteState::Connected, "connected"),
             (RemoteState::Offline, "offline"),
@@ -1304,6 +1308,19 @@ mod tests {
             let body = get(&mut engine, "/api/state").2;
             assert!(body.ends_with(&std::format!(r#""remote":"{name}"}}"#)));
         }
+        post_to(&mut engine, "/api/remote-key", "");
+        let body = get(&mut engine, "/api/state").2;
+        assert!(body.ends_with(r#""remote":"off"}"#));
+        engine.set_remote_state(RemoteState::Connected);
+        assert!(
+            get(&mut engine, "/api/state")
+                .2
+                .ends_with(r#""remote":"off"}"#)
+        );
+        let Ok(Reply::Status(status)) = engine.execute_line("status") else {
+            panic!("no status");
+        };
+        assert_eq!(status.remote, RemoteState::Off);
     }
 
     #[test]

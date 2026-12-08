@@ -445,6 +445,9 @@ mod tests {
     fn the_mock_server_sets_the_remote_state() {
         let mut app = App::new();
         assert!(text(&get(&mut app, "/api/state")).contains(r#""remote":"off""#));
+        post(&mut app, "/api/remote-url", "wss://relay.test/ws/board");
+        post(&mut app, "/api/remote-key", &"ab".repeat(32));
+        assert!(text(&get(&mut app, "/api/state")).contains(r#""remote":"offline""#));
         app.set_remote_state(RemoteState::Connected);
         assert!(text(&get(&mut app, "/api/state")).contains(r#""remote":"connected""#));
     }

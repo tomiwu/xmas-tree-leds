@@ -26,6 +26,17 @@ impl RemoteState {
             Self::Offline => "offline",
         }
     }
+
+    /// Correct the state of the remote task with the saved settings.
+    /// Without a URL or a key, the state is `off`. With both, `off` becomes `offline`:
+    /// the task reads no settings while the board is on the hotspot.
+    pub const fn with_flags(self, url_set: bool, key_set: bool) -> Self {
+        match (url_set && key_set, self) {
+            (false, _) => Self::Off,
+            (true, Self::Off) => Self::Offline,
+            (true, state) => state,
+        }
+    }
 }
 
 impl fmt::Display for RemoteState {
@@ -51,6 +62,19 @@ mod tests {
         for (state, name) in names {
             assert_eq!(state.name(), name);
             assert_eq!(state.to_string(), name);
+        }
+    }
+
+    #[test]
+    fn the_saved_settings_correct_the_state() {
+        use RemoteState::{Connected, Connecting, Off, Offline};
+        for state in [Off, Connecting, Connected, Offline] {
+            assert_eq!(state.with_flags(false, true), Off);
+            assert_eq!(state.with_flags(true, false), Off);
+        }
+        assert_eq!(Off.with_flags(true, true), Offline);
+        for state in [Connecting, Connected, Offline] {
+            assert_eq!(state.with_flags(true, true), state);
         }
     }
 

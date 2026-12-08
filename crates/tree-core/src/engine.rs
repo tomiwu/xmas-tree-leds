@@ -372,7 +372,7 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
     /// Do one command. Return the reply.
     pub fn execute(&mut self, command: Command) -> Result<Reply, ParseError> {
         if command == Command::Status {
-            return Ok(Reply::Status(self.status()));
+            return Ok(Reply::Status(self.shown_status()));
         }
         self.scan.stop();
         if !keeps_game(command) {

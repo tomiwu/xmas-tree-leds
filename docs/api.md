@@ -53,6 +53,7 @@ The tree can get signed commands from a relay (ADR 0003). The board connects out
 - Both routes need the Bearer token when a token is set.
 - `GET /api/state` has `remote_url_set` and `remote_key_set`. It never gives the URL or the key.
 - `GET /api/state` also has `"remote"`. The value is `off` (no URL or no key), `connecting`, `connected` or `offline` (set, but not connected, for example on the hotspot). The text of the command `status` has `remote=<value>` at the end.
+- The remote task writes the state. The state agrees with the saved settings: without a URL or a key it is `off`. With both, it is never `off`. On the hotspot the task reads no settings, thus the page shows `offline`.
 - The page shows the line `Remote: <value>` in the form "Remote". An unknown value shows `Remote: offline`. The page reads the field from the state that it already polls.
 - The page has a form "Remote" in Settings. The key field is a password field. The page does not read the key back.
 
