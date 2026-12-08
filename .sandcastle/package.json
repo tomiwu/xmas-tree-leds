@@ -4,7 +4,8 @@
   "type": "module",
   "description": "Host-side Sandcastle loop for xmas-tree-leds.",
   "scripts": {
-    "loop": "tsx main.mts"
+    "loop": "tsx main.mts",
+    "test": "node --experimental-strip-types --disable-warning=ExperimentalWarning --test test/*.test.mts"
   },
   "devDependencies": {
     "@ai-hero/sandcastle": "0.18.0",
