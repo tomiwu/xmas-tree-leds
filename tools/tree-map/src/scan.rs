@@ -59,6 +59,12 @@ impl Scanner {
     pub fn finish(&self, pixels: usize, slot_ms: u16) -> Result<Vec<Option<Blob>>, String> {
         cut_slots(&self.frames, pixels, slot_ms).map_err(|e| e.text().to_string())
     }
+
+    /// The number of frames that the scanner holds.
+    #[cfg(test)]
+    pub fn frame_count(&self) -> usize {
+        self.frames.len()
+    }
 }
 
 #[cfg(test)]

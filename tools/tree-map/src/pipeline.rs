@@ -25,7 +25,7 @@ fn map_error_text(error: MapError) -> &'static str {
 
 /// Make the map from the scans. All scans must have frames of the same size.
 pub fn map_scans(args: &Args, scans: &[ViewScan]) -> Result<Mapping, String> {
-    let size = scans[0].size;
+    let size = scans.first().map_or((0, 0), |s| s.size);
     if scans.iter().any(|s| s.size != size) {
         return Err("the videos have frames of different sizes".to_string());
     }
@@ -77,6 +77,15 @@ mod tests {
         assert_eq!(mapping.report.filled, 15);
         assert_eq!(mapping.report.views[0].found, 5);
         assert_eq!(mapping.report.views[0].missing, 15);
+        let file: serde_json::Value =
+            serde_json::from_str(&crate::output::map_json(&mapping.positions)).unwrap();
+        assert_eq!(file["pixels"], 20);
+        assert_eq!(file["positions"].as_array().unwrap().len(), 20);
+    }
+
+    #[test]
+    fn no_scan_gives_a_text() {
+        assert!(map_scans(&args("20"), &[]).unwrap_err().contains("1 to 4"));
     }
 
     #[test]

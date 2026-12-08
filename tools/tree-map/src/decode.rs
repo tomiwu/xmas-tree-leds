@@ -3,7 +3,7 @@
 use std::ffi::OsStr;
 use std::io::{ErrorKind, Read};
 use std::path::Path;
-use std::process::{Child, ChildStdout, Command, Stdio};
+use std::process::{Child, Command, Stdio};
 
 use serde_json::Value;
 use tree_mapping::fit_size;
@@ -32,9 +32,11 @@ fn run(tool: &str, args: &[&OsStr]) -> Result<Vec<u8>, String> {
     Ok(output.stdout)
 }
 
+/// Return the rotation of the video. The display matrix can be any entry of the side data.
 fn rotation(stream: &Value) -> i64 {
-    stream["side_data_list"][0]["rotation"]
-        .as_i64()
+    let mut side_data = stream["side_data_list"].as_array().into_iter().flatten();
+    side_data
+        .find_map(|entry| entry["rotation"].as_i64())
         .or_else(|| stream["tags"]["rotate"].as_str()?.parse().ok())
         .unwrap_or(0)
 }
@@ -58,15 +60,18 @@ fn parse_probe(text: &str) -> Result<(u32, u32), String> {
     })
 }
 
+/// Return the time in the first field of one CSV line. Some versions of `ffprobe` add
+/// empty fields after the time when a frame has side data.
+fn parse_time(line: &str) -> Result<f64, String> {
+    let field = line.split(',').next().unwrap_or_default().trim();
+    field.parse().map_err(|_| format!("bad frame time: {line}"))
+}
+
 /// Return the presentation times from the lines of `ffprobe`, one for each frame.
 fn parse_times(text: &str) -> Result<Vec<f64>, String> {
     text.lines()
         .filter(|line| !line.trim().is_empty())
-        .map(|line| {
-            line.trim()
-                .parse()
-                .map_err(|_| format!("bad frame time: {line}"))
-        })
+        .map(parse_time)
         .collect()
 }
 
@@ -112,30 +117,35 @@ fn read_frames(
     }
 }
 
-/// Start `ffmpeg`. It writes the frames as gray bytes in the scaled size, one for each decoded frame.
-fn spawn_frames(path: &Path, size: (usize, usize)) -> Result<(Child, ChildStdout), String> {
+/// Start `ffmpeg`. It writes the frames as gray bytes in the scaled size, one for each
+/// decoded frame. It reads the same stream as `ffprobe` (the first video stream). Its
+/// error text goes to the standard error of `tree-map`.
+fn spawn_frames(path: &Path, size: (usize, usize)) -> Result<Child, String> {
     let scale = format!("scale={}:{}", size.0, size.1);
     Command::new("ffmpeg")
         .args(["-v", "error", "-i"])
         .arg(path)
-        .args(["-fps_mode", "passthrough", "-vf", &scale])
+        .args(["-map", "0:v:0", "-fps_mode", "passthrough", "-vf", &scale])
         .args(["-pix_fmt", "gray", "-f", "rawvideo", "-"])
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
         .spawn()
         .map_err(|e| tool_error("ffmpeg", &e))
-        .map(|mut child| {
-            let out = child.stdout.take().expect("stdout is piped");
-            (child, out)
-        })
+}
+
+/// Give the frames of a running decoder to a new scanner. Read all the output, so that the
+/// decoder can stop normally, then refuse the result if the decoder failed.
+fn scan_child(mut child: Child, size: (usize, usize), times: &[f64]) -> Result<Scanner, String> {
+    let mut out = child.stdout.take().ok_or("the decoder has no output")?;
+    let mut scanner = Scanner::new(size);
+    read_frames(&mut out, size, times, |t, gray| scanner.push(t, gray));
+    std::io::copy(&mut out, &mut std::io::sink()).ok();
+    let ok = child.wait().is_ok_and(|status| status.success());
+    ok.then_some(scanner)
+        .ok_or_else(|| "ffmpeg could not decode the video".to_string())
 }
 
 fn fill_scanner(path: &Path, size: (usize, usize), times: &[f64]) -> Result<Scanner, String> {
-    let mut scanner = Scanner::new(size);
-    let (mut child, out) = spawn_frames(path, size)?;
-    read_frames(out, size, times, |t, gray| scanner.push(t, gray));
-    child.wait().ok();
-    Ok(scanner)
+    spawn_frames(path, size).and_then(|child| scan_child(child, size, times))
 }
 
 /// Read a video file. Return the scanner and the size of its frames.
@@ -166,6 +176,9 @@ mod tests {
         assert_eq!(parse_probe(tag), Ok((1080, 1920)));
         let flip = r#"{"streams":[{"width":1920,"height":1080,"tags":{"rotate":"180"}}]}"#;
         assert_eq!(parse_probe(flip), Ok((1920, 1080)));
+        let second = r#"{"streams":[{"width":1920,"height":1080,
+            "side_data_list":[{"side_data_type":"other"},{"rotation":90}]}]}"#;
+        assert_eq!(parse_probe(second), Ok((1080, 1920)));
     }
 
     #[test]
@@ -185,6 +198,7 @@ mod tests {
             Ok(vec![0.0, 0.033333])
         );
         assert!(parse_times("0.0\nN/A\n").unwrap_err().contains("N/A"));
+        assert_eq!(parse_times("0.5,\n1.5,,\n"), Ok(vec![0.5, 1.5]));
     }
 
     #[test]
@@ -216,5 +230,36 @@ mod tests {
         let mut count = 0;
         read_frames(&[0u8; 8][..], (2, 1), &[0.0], |_, _| count += 1);
         assert_eq!(count, 1);
+    }
+
+    fn shell(script: &str) -> Child {
+        Command::new("sh")
+            .args(["-c", script])
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap()
+    }
+
+    #[test]
+    fn the_frames_of_a_decoder_go_to_the_scanner() {
+        let scanner = scan_child(shell("printf abcdef"), (2, 1), &[0.0, 0.1]).unwrap();
+        assert_eq!(scanner.frame_count(), 2);
+    }
+
+    #[test]
+    fn more_frames_than_times_do_not_block_the_decoder() {
+        let child = shell("head -c 200000 /dev/zero");
+        assert_eq!(scan_child(child, (2, 1), &[0.0]).unwrap().frame_count(), 1);
+    }
+
+    #[test]
+    fn a_failed_decoder_gives_a_text() {
+        let error = scan_child(shell("printf ab; exit 1"), (2, 1), &[0.0])
+            .err()
+            .unwrap();
+        assert!(error.contains("could not decode"), "{error}");
+        let mut no_output = Command::new("true").spawn().unwrap();
+        no_output.stdout = None;
+        assert!(scan_child(no_output, (2, 1), &[]).is_err());
     }
 }

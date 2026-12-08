@@ -15,15 +15,18 @@ use args::{Args, ViewArg};
 use clap::Parser;
 use pipeline::ViewScan;
 
+/// Scan one video. An error names the video.
 fn scan_view(args: &Args, view: &ViewArg) -> Result<ViewScan, String> {
-    decode::read_video(&view.path).and_then(|(scanner, size)| {
-        let blobs = scanner.finish(args.pixels, args.slot_ms);
-        blobs.map(|blobs| ViewScan {
-            angle_deg: view.angle_deg,
-            size,
-            blobs,
+    decode::read_video(&view.path)
+        .and_then(|(scanner, size)| {
+            let blobs = scanner.finish(args.pixels, args.slot_ms);
+            blobs.map(|blobs| ViewScan {
+                angle_deg: view.angle_deg,
+                size,
+                blobs,
+            })
         })
-    })
+        .map_err(|e| format!("{}: {e}", view.path.display()))
 }
 
 fn run(args: &Args) -> Result<String, String> {
