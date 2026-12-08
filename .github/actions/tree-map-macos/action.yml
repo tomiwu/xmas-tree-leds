@@ -17,8 +17,8 @@ runs:
         cargo build -p tree-map --release --locked --target aarch64-apple-darwin
         cargo build -p tree-map --release --locked --target x86_64-apple-darwin
 
-    # `lipo` removes the signature. macOS needs a signature on Apple silicon. A local
-    # signature (-s -) is enough for a file that you run on your own Mac.
+    # Apple silicon runs only signed code. Sign the universal file again after `lipo`.
+    # A local signature (--sign -) is enough for a file that you run on your own Mac.
     - name: Join the files into one universal binary
       shell: bash
       run: |

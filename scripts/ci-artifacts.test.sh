@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Check that the jobs firmware-esp32 and firmware-esp32s3 of ci.yml upload the
-# flashable image and the ELF on a push to main only (issue 71).
+# flashable image and the ELF on a push to main only (issue 71). Check that the job
+# tree-map-macos uploads the macOS binary on a push to main only (issue 87).
 # Usage: scripts/ci-artifacts.test.sh [workflow_file]
 set -euo pipefail
 
@@ -42,7 +43,8 @@ check_tree_map() {
     [ -n "$text" ] || fail "the job tree-map-macos is missing"
     grep -q "runs-on: macos-14\$" <<<"$text" || fail "tree-map-macos: it must run on macos-14"
     grep -q "uses: ./.github/actions/tree-map-macos\$" <<<"$text" || fail "tree-map-macos: the build action is missing"
-    grep -q "name: tree-map-macos\$" <<<"$text" || fail "tree-map-macos: the artifact name is wrong"
+    # One line is the job name. The other line is the artifact name.
+    [ "$(grep -c "name: tree-map-macos\$" <<<"$text")" -eq 2 ] || fail "tree-map-macos: the artifact name is wrong"
     grep -q "path: dist/tree-map\$" <<<"$text" || fail "tree-map-macos: the artifact path is wrong"
     [ "$(grep -c "if: github.event_name == 'push'" <<<"$text")" -eq 1 ] ||
         fail "tree-map-macos: the upload must run on push only"

@@ -62,7 +62,9 @@ The default tree height is 3000 mm. This is an assumption until you measure the 
 
 ## 5. Use four views
 
-Turn the tree by 90 degrees between the videos. Add one `--view` flag for each video. Change the file names and the angles to match your videos:
+Keep the phone in the same place. Turn the tree by 90 degrees between the videos. Add one `--view` flag for each video. Change the file names and the angles to match your videos.
+
+The angle is the direction of the camera, as the tree sees it. It goes counter-clockwise when you look from above. If you turn the tree clockwise (seen from above), the angles are 0, 90, 180 and 270, as in the example. If you turn the tree counter-clockwise, the angles are 0, 270, 180 and 90 in the order of the videos. A wrong direction gives a mirrored map.
 
 ```
 ./tree-map --pixels 750 --slot-ms 120 --height-mm 3000 \
@@ -74,9 +76,8 @@ Turn the tree by 90 degrees between the videos. Add one `--view` flag for each v
 
 1. Open `choinka-map-report.txt` and `choinka-map-preview.png`. Check the pixels that are missing.
 2. Join the tree Wi-Fi with your phone. Open the control page.
-3. Set the pixel count.
-4. Open Settings, then Map and Wi-Fi.
-5. Choose `choinka-map.json` and tap Import map.
+3. Open Settings. In Pixels, set the count and tap Save count. Do this before the import, because a new count deletes the saved map.
+4. In Map and Wi-Fi, choose `choinka-map.json` and tap Import map.
 
 Do not commit the videos or the output files of a real tree. The file `.gitignore` lists the default output names at the root of the repository.
 
