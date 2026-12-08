@@ -7,7 +7,7 @@
 use tree_core::scan::TAIL_OFF_MS;
 
 use crate::blob::Blob;
-use crate::sync::find_sync;
+use crate::sync::{find_end_flash, find_sync};
 
 /// The part of a slot, at each end, that the cutter ignores. The camera may show the
 /// change of a pixel one frame late.
@@ -33,7 +33,7 @@ pub struct FrameInfo {
 pub enum SlotError {
     /// The pixel count or the slot time is zero.
     BadPlan,
-    /// The video has no two sync flashes.
+    /// The video has no sync flash: no two flashes and no end flash.
     NoSync,
     /// The time between the flashes does not fit the pixel count and the slot time.
     SpanMismatch,
@@ -44,7 +44,7 @@ impl SlotError {
     pub fn text(self) -> &'static str {
         match self {
             Self::BadPlan => "The pixel count or the slot time is not valid.",
-            Self::NoSync => "The two white flashes were not found in the video.",
+            Self::NoSync => "The white flashes were not found in the video.",
             Self::SpanMismatch => "The video length does not fit the pixel count.",
         }
     }
@@ -76,10 +76,49 @@ fn best_blob(frames: &[FrameInfo], from: f64, to: f64) -> Option<Blob> {
         .max_by(|a, b| a.score.total_cmp(&b.score))
 }
 
+/// Return the best blob of each of `pixels` slots. The slot 0 starts at `t0` (seconds).
+fn collect_slots(frames: &[FrameInfo], pixels: usize, t0: f64, slot: f64) -> Vec<Option<Blob>> {
+    (0..pixels)
+        .map(|i| {
+            let from = t0 + (i as f64 + GUARD) * slot;
+            best_blob(frames, from, from + (1.0 - 2.0 * GUARD) * slot)
+        })
+        .collect()
+}
+
+/// Cut the frames between a start flash and an end flash.
+fn two_flash_slots(
+    frames: &[FrameInfo],
+    (start, end): (usize, usize),
+    pixels: usize,
+    slot_ms: u16,
+) -> Result<Vec<Option<Blob>>, SlotError> {
+    let t0 = edge_time(frames, start);
+    let slot = measured_slot(edge_time(frames, end) - t0, pixels, slot_ms)?;
+    Ok(collect_slots(frames, pixels, t0, slot))
+}
+
+/// Cut the frames from the end flash alone. The planned slot time places the slots
+/// back from the end flash. A slot before the first frame of the video gives `None`.
+fn end_flash_slots(
+    frames: &[FrameInfo],
+    means: &[f32],
+    pixels: usize,
+    slot_ms: u16,
+) -> Result<Vec<Option<Blob>>, SlotError> {
+    let times: Vec<f64> = frames.iter().map(|f| f.time_s).collect();
+    let end = find_end_flash(means, &times).ok_or(SlotError::NoSync)?;
+    let slot = f64::from(slot_ms) / 1000.0;
+    let t0 = edge_time(frames, end) - TAIL_OFF_MS as f64 / 1000.0 - pixels as f64 * slot;
+    Ok(collect_slots(frames, pixels, t0, slot))
+}
+
 /// Cut the frames into `pixels` slots and return the best blob of each slot.
 ///
-/// `frames` are in time order. `slot_ms` is the planned slot time. The slot time that
-/// the cutter uses comes from the measured time between the two flashes.
+/// `frames` are in time order. `slot_ms` is the planned slot time. With two flashes,
+/// the slot time that the cutter uses comes from the measured time between the flashes.
+/// With one end flash, the cutter uses the planned slot time and counts back from the
+/// end flash. The result has one entry for each pixel, also when the video is short.
 pub fn cut_slots(
     frames: &[FrameInfo],
     pixels: usize,
@@ -89,15 +128,10 @@ pub fn cut_slots(
         return Err(SlotError::BadPlan);
     }
     let means: Vec<f32> = frames.iter().map(|f| f.mean).collect();
-    let (start, end) = find_sync(&means).ok_or(SlotError::NoSync)?;
-    let t0 = edge_time(frames, start);
-    let slot = measured_slot(edge_time(frames, end) - t0, pixels, slot_ms)?;
-    Ok((0..pixels)
-        .map(|i| {
-            let from = t0 + (i as f64 + GUARD) * slot;
-            best_blob(frames, from, from + (1.0 - 2.0 * GUARD) * slot)
-        })
-        .collect())
+    match find_sync(&means) {
+        Some(sync) => two_flash_slots(frames, sync, pixels, slot_ms),
+        None => end_flash_slots(frames, &means, pixels, slot_ms),
+    }
 }
 
 #[cfg(test)]
@@ -139,6 +173,65 @@ mod tests {
                 }
             })
             .collect()
+    }
+
+    /// A scan video with no start flash. The video holds the last `visible` of
+    /// `pixels` slots, the tail and the end flash. The first visible slot starts at 0.3 s.
+    fn end_video(pixels: usize, slot_ms: f64, visible: usize) -> Vec<FrameInfo> {
+        let slot = slot_ms / 1000.0;
+        let hidden = (pixels - visible) as f64;
+        let base = 0.3 - hidden * slot;
+        let end_start = base + pixels as f64 * slot + 0.5;
+        let count = ((end_start + 1.5) * FPS) as usize;
+        (0..count)
+            .map(|n| {
+                let t = n as f64 / FPS;
+                let flash = (end_start..end_start + 0.5).contains(&t);
+                let index = ((t - base) / slot).floor();
+                let lit = index >= hidden && index < pixels as f64;
+                FrameInfo {
+                    time_s: t,
+                    mean: if flash { 60.0 } else { 10.0 },
+                    blob: lit.then(|| blob(index as f32 + 10.0)),
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_end_flash_alone_gives_every_pixel_in_wire_order() {
+        let slots = cut_slots(&end_video(20, 120.0, 20), 20, 120).unwrap();
+        assert_eq!(slots.len(), 20);
+        for (i, slot) in slots.iter().enumerate() {
+            assert_eq!(slot.map(|b| b.score), Some(i as f32 + 10.0), "slot {i}");
+        }
+    }
+
+    #[test]
+    fn a_late_video_gives_the_last_pixels_and_none_before() {
+        let slots = cut_slots(&end_video(20, 120.0, 5), 20, 120).unwrap();
+        assert_eq!(slots.len(), 20);
+        assert!(slots[..15].iter().all(Option::is_none));
+        for (i, slot) in slots.iter().enumerate().skip(15) {
+            assert_eq!(slot.map(|b| b.score), Some(i as f32 + 10.0), "slot {i}");
+        }
+    }
+
+    #[test]
+    fn the_end_flash_path_does_not_check_the_span() {
+        let slots = cut_slots(&end_video(20, 120.0, 5), 40, 120).unwrap();
+        assert_eq!(slots.len(), 40);
+        assert_eq!(slots.iter().flatten().count(), 5);
+    }
+
+    #[test]
+    fn a_start_flash_alone_gives_no_sync() {
+        let mut frames = video(20, 240.0, &[]);
+        frames
+            .iter_mut()
+            .filter(|f| f.time_s > 2.0)
+            .for_each(|f| f.mean = 10.0);
+        assert_eq!(cut_slots(&frames, 20, 240), Err(SlotError::NoSync));
     }
 
     #[test]

@@ -13,5 +13,5 @@ pub mod video;
 pub use blob::{Blob, GrayImage, MIN_SCORE, RADIUS, find_blob};
 pub use map::{MAX_VIEWS, MIN_VIEWS, MapError, Mapping, Report, Scene, View, map_views};
 pub use slots::{FrameInfo, SlotError, cut_slots};
-pub use sync::{FLASH_MIN_STEP, find_sync};
+pub use sync::{FLASH_MIN_STEP, find_end_flash, find_sync};
 pub use video::{fit_size, mean_gray, rgba_to_gray};
