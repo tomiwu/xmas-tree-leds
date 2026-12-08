@@ -53,6 +53,13 @@ impl CellSet {
         }
     }
 
+    /// Remove a cell. A cell outside the grid does nothing.
+    pub fn remove(&mut self, cell: u8) {
+        if usize::from(cell) < CELLS {
+            self.0[usize::from(cell / 8)] &= !(1 << (cell % 8));
+        }
+    }
+
     /// Return `true` when the set has the cell.
     pub fn contains(&self, cell: u8) -> bool {
         let byte = self.0.get(usize::from(cell / 8)).copied().unwrap_or(0);
@@ -170,6 +177,16 @@ mod tests {
         assert!(!set.is_empty());
         assert!(!set.contains(1) && !set.contains(128) && !set.contains(218));
         assert_eq!(set.iter().collect::<std::vec::Vec<u8>>(), [0, 127, 219]);
+    }
+
+    #[test]
+    fn a_cell_set_removes_a_cell_and_keeps_the_others() {
+        let mut set = ALL_CELLS;
+        set.remove(5);
+        set.remove(CELLS as u8);
+        set.remove(255);
+        assert!(!set.contains(5));
+        assert_eq!(set.iter().count(), CELLS - 1);
     }
 
     #[test]
