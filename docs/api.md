@@ -88,8 +88,9 @@ The tree can play Snake and Breakout. One game runs at a time. `POST /api/cmd` t
 
 - `game breakout start` starts a new game. A game that runs ends. This includes a Snake game. `game snake start` ends a Breakout game in the same way.
 - `game breakout left` and `game breakout right` move the paddle one cell at once. They also set a hold in that direction. While the hold is set, the paddle moves one cell every 120 ms. `game breakout release` clears the hold.
-- `game breakout stop` ends the game. The tree shows the effect again. A command for the other game does nothing while a game runs.
-- Breakout uses the same 22 by 10 grid as Snake. It uses the pixel count only. The paddle has three cells in row 0. The blocks fill the four top rows, on the cells that have pixels. The ball goes up from the paddle. The tree has 3 lives.
+- `game breakout stop` ends the game. The tree shows the effect again. `game snake stop` also ends a Breakout game. `game breakout stop` also ends a Snake game.
+- A move command for the other game does nothing. For example, `game snake up` does nothing while Breakout runs. `game breakout left` does nothing while Snake runs.
+- Breakout uses the same 22 by 10 grid as Snake. It uses the pixel count only. The paddle has three cells in row 0. The blocks fill the four top rows, on the cells that have pixels. The ball goes up from the paddle. The player has 3 lives.
 - The paddle is blue and the ball is white. The blocks have one colour for each row. After `over`, the paddle and the ball are red. After `won`, they are green.
 - With fewer than 220 pixels, some cells have no pixels. A tree that has no pixel in the top rows has no blocks. Then the game is `won` at the start.
 - The ball is faster when the player breaks more blocks. `score` is the number of broken blocks. `lives` is the number of lives that remain. `lives` is 0 when Breakout does not run.

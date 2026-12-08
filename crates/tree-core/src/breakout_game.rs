@@ -1,6 +1,6 @@
 //! The pixels and the timing constants of the Breakout game. The rules are in `breakout.rs`.
 
-use crate::breakout::{Breakout, BreakoutPhase, FIRST_BLOCK_ROW};
+use crate::breakout::{BLOCK_ROWS, Breakout, BreakoutPhase, FIRST_BLOCK_ROW};
 use crate::color::Rgb;
 use crate::grid::COLS;
 
@@ -14,7 +14,7 @@ const BALL: Rgb = Rgb::new(255, 255, 255);
 const LOST: Rgb = Rgb::new(220, 0, 0);
 const WON: Rgb = Rgb::new(0, 220, 40);
 /// The colour of each row of blocks, from the lowest row to the top row.
-const ROW_COLORS: [Rgb; 4] = [
+const ROW_COLORS: [Rgb; BLOCK_ROWS] = [
     Rgb::new(255, 40, 40),
     Rgb::new(255, 140, 0),
     Rgb::new(255, 230, 0),
