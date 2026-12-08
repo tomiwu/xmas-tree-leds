@@ -13,10 +13,14 @@
 
 use crate::config::{Config, DataSpeed, NAME_MAX, WifiMode};
 use crate::frame::{MAX_PIXELS, PixelPos};
+use crate::look::{Look, PALETTES, Palette, SCALE_MAX_MM, SCALE_MIN_MM};
 use crate::order::ColorOrder;
 
 const CONFIG_MAGIC: u8 = 0xC0;
 const POSITIONS_MAGIC: u8 = 0xD0;
+const LOOK_MAGIC: u8 = 0xE0;
+/// The look payload: scale (2 bytes), seed (4 bytes) and palette (1 byte).
+const LOOK_PAYLOAD_LEN: usize = 7;
 const VERSION: u8 = 1;
 /// Magic byte, version byte and CRC-32.
 const OVERHEAD: usize = 6;
@@ -205,6 +209,51 @@ pub fn decode_config(bytes: &[u8]) -> Result<Config, StorageError> {
     })
 }
 
+/// The size of an encoded `Look` in bytes.
+pub const LOOK_LEN: usize = LOOK_PAYLOAD_LEN + OVERHEAD;
+
+/// Write a `Look` to `out`. Return the number of bytes written.
+/// The palette byte is 0 for `custom`, or the table index plus one.
+pub fn encode_look(look: &Look, out: &mut [u8]) -> Result<usize, StorageError> {
+    write_record(out, LOOK_MAGIC, LOOK_PAYLOAD_LEN, |p| {
+        p[0..2].copy_from_slice(&look.scale_mm.to_le_bytes());
+        p[2..6].copy_from_slice(&look.seed.to_le_bytes());
+        p[6] = palette_byte(look.palette);
+    })
+}
+
+fn palette_byte(palette: Option<&'static Palette>) -> u8 {
+    palette
+        .and_then(|p| PALETTES.iter().position(|q| q == p))
+        .map_or(0, |index| index as u8 + 1)
+}
+
+fn palette_from_byte(byte: u8) -> Result<Option<&'static Palette>, StorageError> {
+    match usize::from(byte).checked_sub(1) {
+        None => Ok(None),
+        Some(index) => PALETTES
+            .get(index)
+            .map(Some)
+            .ok_or(StorageError::InvalidField),
+    }
+}
+
+/// Read a `Look` from `bytes`. The input must hold exactly one record.
+pub fn decode_look(bytes: &[u8]) -> Result<Look, StorageError> {
+    let p: [u8; LOOK_PAYLOAD_LEN] = read_record(bytes, LOOK_MAGIC)?
+        .try_into()
+        .map_err(|_| StorageError::BadLength)?;
+    let scale_mm = read_u16(&p, 0);
+    if !(SCALE_MIN_MM..=SCALE_MAX_MM).contains(&scale_mm) {
+        return Err(StorageError::InvalidField);
+    }
+    Ok(Look {
+        scale_mm,
+        seed: u32::from_le_bytes([p[2], p[3], p[4], p[5]]),
+        palette: palette_from_byte(p[6])?,
+    })
+}
+
 /// Return the size of an encoded position table with `count` positions.
 pub const fn positions_len(count: usize) -> usize {
     COUNT_LEN + count * POSITION_LEN + OVERHEAD
@@ -384,6 +433,58 @@ mod tests {
         buf[2 + WALLS_AT] = 0;
         reseal(&mut buf);
         assert!(!decode_config(&buf).unwrap().snake_walls);
+    }
+
+    fn sample_look() -> Look {
+        Look {
+            scale_mm: SCALE_MAX_MM,
+            seed: u32::MAX,
+            palette: PALETTES.last(),
+        }
+    }
+
+    #[test]
+    fn look_round_trip_with_each_palette_and_custom() {
+        let mut buf = [0u8; LOOK_LEN];
+        for palette in PALETTES.iter().map(Some).chain([None]) {
+            let look = Look {
+                palette,
+                ..sample_look()
+            };
+            assert_eq!(encode_look(&look, &mut buf), Ok(LOOK_LEN));
+            assert_eq!(decode_look(&buf), Ok(look));
+        }
+    }
+
+    #[test]
+    fn look_encode_rejects_a_small_buffer() {
+        let mut buf = [0u8; LOOK_LEN - 1];
+        assert_eq!(
+            encode_look(&sample_look(), &mut buf),
+            Err(StorageError::BufferTooSmall)
+        );
+    }
+
+    #[test]
+    fn look_decode_error_cases() {
+        let mut buf = [0u8; LOOK_LEN];
+        encode_look(&sample_look(), &mut buf).unwrap();
+        let mut scale_low = buf;
+        scale_low[2..4].copy_from_slice(&(SCALE_MIN_MM - 1).to_le_bytes());
+        let mut scale_high = buf;
+        scale_high[2..4].copy_from_slice(&(SCALE_MAX_MM + 1).to_le_bytes());
+        let mut palette = buf;
+        palette[8] = PALETTES.len() as u8 + 1;
+        for bytes in [&mut scale_low, &mut scale_high, &mut palette] {
+            reseal(bytes);
+            assert_eq!(decode_look(bytes), Err(StorageError::InvalidField));
+        }
+        assert_eq!(decode_look(&buf[..4]), Err(StorageError::TooShort));
+        assert_eq!(decode_look(&record_with(&[1])), Err(StorageError::BadMagic));
+        let mut wrong_length = record_with(&[1, 2]);
+        wrong_length[0] = LOOK_MAGIC;
+        reseal(&mut wrong_length);
+        assert_eq!(decode_look(&wrong_length), Err(StorageError::BadLength));
     }
 
     /// Return a record that has the payload `payload`.

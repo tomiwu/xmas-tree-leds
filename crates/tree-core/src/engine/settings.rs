@@ -32,7 +32,7 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
         match command {
             Command::Captive(on) => Some(self.change_config(|c| c.captive_portal = on)),
             Command::SnakeWalls(on) => Some(self.change_config(|c| c.snake_walls = on)),
-            _ => None,
+            other => self.apply_look(other),
         }
     }
 

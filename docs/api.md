@@ -48,6 +48,32 @@ The token is plain text on the network (HTTP, not HTTPS). Use it on a trusted Wi
 
 `POST /api/cmd` also takes these commands: `pixels <n>`, `order <name>`, `data <khz>`, `current <ma>`, `captive on|off`, `forget map` and `forget wifi`. The state has the fields `order`, `data_khz` and `current_ma`. See [move.md](move.md) for the ranges and the steps.
 
+## Look commands
+
+`POST /api/cmd` takes these commands. They change the look of the built-in effects.
+
+- `scale <mm>` sets the length of the spatial pattern in millimetres. The range is 50 to 10000. The default is 1000. A value outside the range gives status 400 with `OutOfRange`. A text that is not a number gives `BadNumber`.
+- `seed <n>` sets the seed of the random effects (`sparkle`, `fire`, `snow`, `twinkle` and `aurora`). The range is 0 to 4294967295. The default is 0.
+- `palette <name>` sets colour A and colour B together. An unknown name gives status 400 with `UnknownPalette`.
+- `palette custom` keeps the colours that `color a` and `color b` set.
+- `color a <hex>` or `color b <hex>` after a palette changes that one colour. The palette name becomes `custom`.
+
+| Name | Colour A | Colour B |
+|------|----------|----------|
+| `classic` | `ff0000` (red) | `00ff00` (green) |
+| `warm` | `ffb040` (warm white) | `ff3000` (orange red) |
+| `ice` | `a0d0ff` (light blue) | `ffffff` (white) |
+| `gold` | `ffd000` (gold) | `ff4000` (orange) |
+| `candy` | `ff0040` (pink red) | `ffffff` (white) |
+
+Rules:
+
+- The state has the fields `scale_mm`, `seed` and `palette`. The text of the command `status` has `scale=<mm> seed=<n> palette=<name>` at the end.
+- The firmware saves the three values in flash in the key `look`. The saved configuration is not changed. A missing or damaged record gives the defaults (1000 mm, seed 0, `custom`).
+- The tree does not save the colours of `custom`. After a restart, a saved palette gives its colours again. A saved `custom` gives the default colours.
+- The brightness and the current limiter work after the effect. These commands do not change them.
+- Any of these commands ends a running game, as the other commands do.
+
 ## Schedule commands
 
 The tree can turn on and off at fixed times each day. `POST /api/cmd` takes these commands:

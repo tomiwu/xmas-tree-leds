@@ -320,10 +320,18 @@ fn write_state(
     write_effects(w)?;
     write!(
         w,
-        r#"],"pixels":{pixels},"order":"{}","data_khz":{},"current_ma":{},"time_ms":{now_ms}}}"#,
+        concat!(
+            r#"],"pixels":{},"order":"{}","data_khz":{},"current_ma":{},"#,
+            r#""scale_mm":{},"seed":{},"palette":"{}","time_ms":{}}}"#
+        ),
+        pixels,
         config.color_order.name(),
         config.data_speed.khz(),
         config.current_limit_ma,
+        status.scale_mm,
+        status.seed,
+        status.palette,
+        now_ms,
     )
 }
 
@@ -627,7 +635,7 @@ mod tests {
                 r#""color_a":"ffffff","color_b":"000000","scanning":false,"#,
                 r#""game":"off","play":"none","lives":0,"score":0,"schedule":"none","walls":"off","#,
                 r#""effects":[{}],"pixels":3,"order":"rgb","data_khz":800,"#,
-                r#""current_ma":2000,"time_ms":0}}"#
+                r#""current_ma":2000,"scale_mm":1000,"seed":0,"palette":"custom","time_ms":0}}"#
             ),
             EFFECTS[0].name,
             names.join(","),
@@ -683,6 +691,36 @@ mod tests {
         assert!(body.contains(r#""walls":"off""#));
         assert_eq!(post(&mut engine, "game snake walls maybe").0, 400);
         assert_eq!(post(&mut engine, "game snake walls").0, 400);
+    }
+
+    #[test]
+    fn the_look_commands_change_the_state() {
+        let mut engine = engine();
+        let (status, body) = post(&mut engine, "scale 500");
+        assert_eq!(status, 200);
+        assert!(body.contains(r#""scale_mm":500,"seed":0,"palette":"custom""#));
+        let (_, body) = post(&mut engine, "seed 4294967295");
+        assert!(body.contains(r#""seed":4294967295"#));
+        let (_, body) = post(&mut engine, "palette ice");
+        assert!(body.contains(r#""color_a":"a0d0ff","color_b":"ffffff""#));
+        assert!(body.contains(r#""palette":"ice""#));
+        let (_, body) = post(&mut engine, "color a ff0000");
+        assert!(body.contains(r#""palette":"custom""#));
+    }
+
+    #[test]
+    fn bad_look_commands_give_400_with_the_error() {
+        let mut engine = engine();
+        for (line, error) in [
+            ("scale 49", "OutOfRange"),
+            ("scale x", "BadNumber"),
+            ("seed 4294967296", "OutOfRange"),
+            ("palette rainbow", "UnknownPalette"),
+        ] {
+            let (status, body) = post(&mut engine, line);
+            assert_eq!(status, 400, "{line}");
+            assert!(body.contains(error), "{line}");
+        }
     }
 
     #[test]

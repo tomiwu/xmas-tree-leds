@@ -4,11 +4,12 @@ use core::fmt;
 
 use crate::auth::{Auth, AuthError};
 use crate::color::Rgb;
-use crate::command::{Command, ParseError, Slot};
+use crate::command::{Command, ParseError};
 use crate::config::Config;
 use crate::effect::{EFFECTS, Effect, Params, find_effect, next_effect, render};
 use crate::frame::{Frame, FrameError, MAX_PIXELS, PixelPos};
 use crate::game::{Game, GameKind, GamePhase};
+use crate::look::{Look, load_look};
 use crate::map::{MapError, clear_map, default_positions, load_positions, save_map};
 use crate::playlist::Playlist;
 use crate::ports::{KvStore, PixelSink, StoreError};
@@ -18,6 +19,7 @@ use crate::schedule::{Schedule, ScheduleStatus, load_schedule};
 use crate::spiral::Positions;
 use crate::storage::{CONFIG_LEN, decode_config, encode_config};
 
+mod look;
 mod schedule;
 mod settings;
 
@@ -64,6 +66,12 @@ pub struct Status {
     pub score: u16,
     /// The daily schedule. It says when the tree has no time source.
     pub schedule: ScheduleStatus,
+    /// The length of the spatial pattern in millimetres.
+    pub scale_mm: u16,
+    /// The seed of the random effects.
+    pub seed: u32,
+    /// The palette name, or `custom`.
+    pub palette: &'static str,
 }
 
 fn on_off(flag: bool) -> &'static str {
@@ -96,7 +104,7 @@ impl fmt::Display for Status {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "power={} effect={} brightness={} speed={} a={} b={} auto={} scan={} game={} score={} schedule={} walls={}",
+            "power={} effect={} brightness={} speed={} a={} b={} auto={} scan={} game={} score={} schedule={} walls={} scale={} seed={} palette={}",
             on_off(self.on),
             self.effect,
             self.brightness,
@@ -109,6 +117,9 @@ impl fmt::Display for Status {
             self.score,
             self.schedule,
             on_off(self.walls),
+            self.scale_mm,
+            self.seed,
+            self.palette,
         )
     }
 }
@@ -168,6 +179,7 @@ pub struct Engine<S: PixelSink, K: KvStore> {
     frame: Frame,
     effect: &'static Effect,
     params: Params,
+    look: Look,
     on: bool,
     brightness: u8,
     speed: u8,
@@ -192,6 +204,7 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
         let config = load_config(&store);
         let auth = Auth::load(&store);
         let schedule = load_schedule(&store);
+        let look = load_look(&store);
         let frame = Frame::new(usize::from(config.pixel_count)).unwrap_or_default();
         let mut engine = Self {
             sink,
@@ -201,6 +214,7 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
             frame,
             effect: &EFFECTS[0],
             params: Params::default(),
+            look,
             on: true,
             brightness: 100,
             speed: DEFAULT_SPEED,
@@ -218,6 +232,7 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
             .positions
             .extend(positions.iter().copied().take(MAX_PIXELS));
         engine.set_speed(DEFAULT_SPEED);
+        engine.sync_look();
         engine
     }
 
@@ -328,19 +343,15 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
             walls: self.config.snake_walls,
             score: self.game.score(),
             schedule: ScheduleStatus::new(self.schedule, self.time_known),
+            scale_mm: self.look.scale_mm,
+            seed: self.look.seed,
+            palette: self.look.palette_name(),
         }
     }
 
     fn set_speed(&mut self, percent: u8) {
         self.speed = percent.min(100);
         self.params.speed = f32::from(self.speed) / 100.0 * MAX_SPEED;
-    }
-
-    fn set_color(&mut self, slot: Slot, color: Rgb) {
-        match slot {
-            Slot::A => self.params.color_a = color,
-            Slot::B => self.params.color_b = color,
-        }
     }
 
     fn set_effect(&mut self, name: &str) -> Result<(), ParseError> {
@@ -377,7 +388,6 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
         match command {
             Command::Brightness(p) => self.brightness = p.min(100),
             Command::Speed(p) => self.set_speed(p),
-            Command::Color(slot, color) => self.set_color(slot, color),
             other => self.apply_flag(other),
         }
     }
@@ -646,7 +656,7 @@ mod tests {
         };
         assert_eq!(
             std::format!("{status}"),
-            "power=on effect=breathe brightness=70 speed=40 a=ffffff b=00ff10 auto=off scan=lead_off game=off score=0 schedule=none walls=off"
+            "power=on effect=breathe brightness=70 speed=40 a=ffffff b=00ff10 auto=off scan=lead_off game=off score=0 schedule=none walls=off scale=1000 seed=0 palette=custom"
         );
         assert!(engine.status().scanning);
         engine.execute_line("scan stop").unwrap();
@@ -999,10 +1009,9 @@ mod tests {
         engine.tick(T0 + 1);
         assert_eq!(game_status(&engine), GamePhase::Playing);
         assert!(last_frame(&engine).iter().any(|p| p.g > 0 && p.r == 0));
-        assert!(
-            std::format!("{}", engine.status())
-                .ends_with("game=playing score=0 schedule=none walls=off")
-        );
+        assert!(std::format!("{}", engine.status()).ends_with(
+            "game=playing score=0 schedule=none walls=off scale=1000 seed=0 palette=custom"
+        ));
     }
 
     #[test]
@@ -1082,7 +1091,7 @@ mod tests {
         engine.execute_line("game snake walls on").unwrap();
         assert!(engine.status().walls);
         assert_eq!(game_status(&engine), GamePhase::Playing);
-        assert!(std::format!("{}", engine.status()).ends_with("walls=on"));
+        assert!(std::format!("{}", engine.status()).contains(" walls=on "));
         engine.execute_line("game snake walls off").unwrap();
         assert!(!engine.status().walls);
         assert_eq!(game_status(&engine), GamePhase::Playing);
