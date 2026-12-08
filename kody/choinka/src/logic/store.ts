@@ -22,6 +22,8 @@ export interface Version {
 }
 
 const versionKey = (id: string) => `effect:${id}`;
+// An id is base 36 text. The word `active` is not an id.
+const isId = (id: unknown) => typeof id === "string" && id !== "active" && /^[0-9a-z]{1,16}$/.test(id);
 
 // The ids sort by time, oldest first.
 export async function versionIds(kv: KeyValue): Promise<string[]> {
@@ -32,13 +34,16 @@ export async function versionIds(kv: KeyValue): Promise<string[]> {
     .sort();
 }
 
-async function freeId(kv: KeyValue, now: number): Promise<string> {
-  const id = now.toString(36).padStart(9, "0");
-  return (await kv.get(versionKey(id))) == null ? id : freeId(kv, now + 1);
+// A new id is after the newest id, also when the clock goes back.
+// Else the prune step can delete the new version.
+function nextId(ids: string[], now: number): string {
+  const newest = ids.at(-1);
+  const after = newest === undefined ? 0 : parseInt(newest, 36) + 1;
+  return Math.max(now, after).toString(36).padStart(9, "0");
 }
 
 export async function saveVersion(kv: KeyValue, commands: string[], note: string, now: number): Promise<Version> {
-  const id = await freeId(kv, now);
+  const id = nextId(await versionIds(kv), now);
   const version = { id, time: new Date(now).toISOString(), note, commands };
   await kv.set(versionKey(id), JSON.stringify(version));
   await kv.set(ACTIVE, id);
@@ -48,6 +53,7 @@ export async function saveVersion(kv: KeyValue, commands: string[], note: string
 }
 
 export async function getVersion(kv: KeyValue, id: string): Promise<Version | null> {
+  if (!isId(id)) return null;
   const text = await kv.get(versionKey(id));
   return text == null ? null : (JSON.parse(text) as Version);
 }

@@ -128,14 +128,15 @@ test("after a replay frame the relay raises the counter and sends the active ver
   assert.equal(storage.map.get("counter"), "6");
 });
 
-test("the replay retry ignores far counters, old frames and quick repeats", async () => {
+test("the replay retry ignores far or bad counters and quick repeats", async () => {
   const { relay, sent, clock } = fakeRelay();
   await relay.onBoardMessage('{"t":"status","seq":5,"result":"replay"}');
   await relay.setEffect({ effect: "fire" });
   sent.length = 0;
   clock.now += 20_000;
   await relay.onBoardMessage('{"t":"status","seq":900000,"result":"replay"}');
-  await relay.onBoardMessage('{"t":"status","seq":0,"result":"replay"}');
+  await relay.onBoardMessage('{"t":"status","seq":-1,"result":"replay"}');
+  await relay.onBoardMessage('{"t":"status","seq":2.5,"result":"replay"}');
   await relay.onBoardMessage('{"t":"status","seq":"2","result":"replay"}');
   assert.equal(sent.length, 0);
   await relay.onBoardMessage('{"t":"status","seq":3,"result":"replay"}');
@@ -143,6 +144,65 @@ test("the replay retry ignores far counters, old frames and quick repeats", asyn
   clock.now += 1000;
   await relay.onBoardMessage('{"t":"status","seq":5,"result":"replay"}');
   assert.equal(sent.length, 1);
+});
+
+test("a replay frame with a seq below the counter also sends the active version again", async () => {
+  const { relay, sent, storage, clock } = fakeRelay();
+  await relay.setEffect({ effect: "fire", brightness: 60 });
+  sent.length = 0;
+  clock.now += 20_000;
+  await relay.onBoardMessage('{"t":"status","seq":1,"result":"replay"}');
+  assert.deepEqual(counters(sent), [3, 4]);
+  assert.equal(storage.map.get("counter"), "4");
+});
+
+test("a fraction as seq does not damage the counter", async () => {
+  const { relay, sent, storage, clock } = fakeRelay();
+  await relay.setEffect({ effect: "fire" });
+  clock.now += 20_000;
+  await relay.onBoardMessage('{"t":"status","seq":1.5,"result":"replay"}');
+  assert.equal(storage.map.get("counter"), "1");
+  await relay.setEffect({ effect: "solid" });
+  assert.deepEqual(counters(sent), [1, 2]);
+});
+
+test("an error in a board frame goes to the log and not to the caller", async () => {
+  const { relay, storage, logs, clock } = fakeRelay();
+  await relay.setEffect({ effect: "fire" });
+  storage.map.set("counter", "damaged");
+  clock.now += 20_000;
+  await relay.onBoardMessage('{"t":"status","seq":1,"result":"replay"}');
+  assert.equal(logs.at(-1), "board frame: bad_counter");
+});
+
+test("rollback refuses an id that is not a version id", async () => {
+  const { relay } = fakeRelay();
+  await relay.setEffect({ effect: "fire" });
+  for (const id of ["active", "a:b", "", "x".repeat(17)]) {
+    await assert.rejects(relay.rollback(id), { code: "no_version" });
+  }
+});
+
+test("a new version comes after the newest one when the clock goes back", async () => {
+  const { relay, clock } = fakeRelay();
+  for (let i = 0; i < MAX_VERSIONS; i++) {
+    clock.now += 1000;
+    await relay.setEffect({ seed: i });
+  }
+  clock.now -= 60_000;
+  const id = await relay.setEffect({ seed: 99 });
+  const list = await relay.listEffects();
+  assert.equal(list.length, MAX_VERSIONS);
+  assert.equal(list.at(-1)?.id, id);
+  assert.equal((await relay.status()).active?.id, id);
+});
+
+test("setEffect refuses a bad note and no parameters", async () => {
+  const { relay, sent } = fakeRelay();
+  await assert.rejects(relay.setEffect({ effect: "fire" }, "n".repeat(201)), { code: "bad_param" });
+  await assert.rejects(relay.setEffect({ effect: "fire" }, 5 as unknown as string), { code: "bad_param" });
+  await assert.rejects(relay.setEffect(undefined as never), { code: "empty" });
+  assert.equal(sent.length, 0);
 });
 
 test("no log line and no stored value holds the key", async () => {

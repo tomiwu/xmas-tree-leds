@@ -41,6 +41,7 @@ function lineFor(rule: Rule, params: Record<string, unknown>): string[] {
 }
 
 export function commandsFor(params: EffectParams): string[] {
+  if (typeof params !== "object" || params === null) throw new RelayError("empty", "give at least one parameter");
   const known = RULES.map((rule) => rule[0] as string);
   const unknown = Object.keys(params).filter((key) => !known.includes(key));
   if (unknown.length > 0) throw new RelayError("unknown_param", `unknown parameter: ${unknown[0]}`);

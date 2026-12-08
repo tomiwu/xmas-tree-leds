@@ -8,7 +8,7 @@ The board connects out to `wss://<app host>/ws/board`. The bot calls an export. 
 
 | Export | Result |
 |--------|--------|
-| `setEffect(params, note?)` | Makes the command lines, signs them, pushes them, saves a version and returns the version id. |
+| `setEffect(params, note?)` | Makes the command lines, signs them, pushes them, saves a version and returns the version id. The note has 200 characters or less. |
 | `status()` | The last status frame of the board, its age in seconds, the remote state (`online`, `offline` or `unknown`) and the active version. |
 | `rollback(id?)` | Sends the commands of a version again and marks it active. Without an id, it uses the version before the active one. |
 | `listEffects()` | The saved versions: id, time and note. |
@@ -19,7 +19,7 @@ The parameters of `setEffect` are `effect`, `palette`, `color_a`, `color_b`, `sc
 
 - The allow list is `on`, `off`, `effect`, `brightness`, `speed`, `color`, `scale`, `seed`, `palette`, `auto` and `status`. Each command is checked before the app signs it. This is also true for the commands of a stored version.
 - The key is the Kody secret `choinkaRemoteKey-xmas-tree-leds`: 64 hex characters. The code and the tests have no real key. No log line and no stored value has the key.
-- The counter is in the storage key `counter`. One call reserves one counter for each command. When the board answers `replay`, the app raises the counter and sends the active version again. It does this at most once in 10 s.
+- The counter is in the storage key `counter`. One call reserves one counter for each command. When the board answers `replay`, the app raises the counter and sends the active version again. It does this at most once in 10 s. The `seq` of the frame must be an integer and at most 100 above the own counter.
 - The app keeps 50 versions. One storage key holds one version: `effect:<id>`. The key `effect:active` holds the active id.
 - The status frames of the board are not signed. The socket is public. The app keeps only known small fields. Do not trust a status frame for a decision.
 - A version holds the commands that the call sent. A rollback does not restore a setting that the version did not set.

@@ -15,8 +15,9 @@ export interface Ports {
 
 // The board sends a status frame each 60 s. After 120 s the board is offline.
 const ONLINE_S = 120;
-// The relay accepts a `seq` of the board only when it is near the own counter.
+// The relay accepts a `seq` of the board only when it is not far above the own counter.
 const MAX_JUMP = 100;
+const NOTE_MAX = 200;
 // The relay retries after a `replay` at most once in this time.
 const RETRY_GAP_MS = 10_000;
 const RETRY_KEY = "retry:time";
@@ -57,6 +58,9 @@ export function createRelay(ports: Ports) {
 
   async function setEffect(params: EffectParams, note = ""): Promise<string> {
     const commands = commandsFor(params);
+    if (typeof note !== "string" || note.length > NOTE_MAX) {
+      throw new RelayError("bad_param", "the note must be text of 200 characters or less");
+    }
     await push(commands);
     return (await store.saveVersion(kv, commands, note, ports.now())).id;
   }
@@ -82,22 +86,30 @@ export function createRelay(ports: Ports) {
     return { board: saved?.frame ?? null, age_s: age, remote, active: await store.activeVersion(kv) };
   }
 
+  // A replay frame can come while a push is not complete. Thus the seq can be
+  // lower than the own counter. The relay then sends the active version again.
+  // The seq must be a safe integer: a fraction in the counter stops all pushes.
   async function retryAfterReplay(seq: unknown): Promise<void> {
     const counter = await store.readCounter(kv);
-    const behind = typeof seq === "number" && seq >= counter && seq - counter <= MAX_JUMP;
+    const near = Number.isSafeInteger(seq) && (seq as number) >= 0 && (seq as number) - counter <= MAX_JUMP;
     const last = Number(await kv.get(RETRY_KEY) ?? 0);
     const active = await store.activeVersion(kv);
-    if (!behind || active === null || ports.now() - last < RETRY_GAP_MS) return;
+    if (!near || active === null || ports.now() - last < RETRY_GAP_MS) return;
     await kv.set(RETRY_KEY, String(ports.now()));
-    await store.raiseCounter(kv, seq);
+    await store.raiseCounter(kv, seq as number);
     await push(active.commands);
   }
 
+  // A frame comes from a public socket. An error does not go back to the realtime hook.
   async function onBoardMessage(text: string): Promise<void> {
     const frame = parseStatus(text);
     if (frame === null) return;
-    await store.saveStatus(kv, { time: ports.now(), frame });
-    if (frame.result === "replay") await retryAfterReplay(frame.seq);
+    try {
+      await store.saveStatus(kv, { time: ports.now(), frame });
+      if (frame.result === "replay") await retryAfterReplay(frame.seq);
+    } catch (error) {
+      ports.log(`board frame: ${error instanceof RelayError ? error.code : "error"}`);
+    }
   }
 
   return { setEffect, status, rollback, listEffects, onBoardMessage };
