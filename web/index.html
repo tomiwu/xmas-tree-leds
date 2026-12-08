@@ -112,6 +112,16 @@
         <p id="token-out" role="status"></p>
       </form>
 
+      <form id="remote-form">
+        <h2>Remote</h2>
+        <label>Remote URL (wss://...) <input id="remote-url" type="text" autocomplete="off" maxlength="128"></label>
+        <label>Remote key (64 hex characters) <input id="remote-key" type="password" autocomplete="off" maxlength="64"></label>
+        <button type="submit">Save</button>
+        <button id="remote-delete" type="button">Delete both</button>
+        <p id="remote-state" role="status"></p>
+        <p id="remote-out" role="status"></p>
+      </form>
+
       <form id="ota-form">
         <h2>Firmware update</h2>
         <label>File <input id="ota-file" type="file" accept=".bin" required></label>

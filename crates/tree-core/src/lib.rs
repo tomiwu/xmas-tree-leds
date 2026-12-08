@@ -32,6 +32,8 @@ pub mod playlist;
 pub mod ports;
 pub mod power;
 pub mod remote;
+pub mod remote_cfg;
+pub mod remote_link;
 pub mod scan;
 pub mod schedule;
 pub mod snake;
@@ -78,6 +80,8 @@ pub use power::{SOFT_START_MS, effective_percent, estimate_ma, limit_power, soft
 pub use remote::{
     CounterStore, Envelope, KeyRing, RemoteError, RemoteKey, open_envelope, seal_envelope,
 };
+pub use remote_cfg::{KEY_HEX_LEN, KEY_KEY, RemoteCfgError, URL_KEY, URL_MAX};
+pub use remote_link::{LinkError, LinkEvent, Outcome, Remote, RemoteLink, Target};
 pub use scan::{Scan, ScanPhase};
 pub use schedule::{
     MINUTES_PER_DAY, SCHEDULE_KEY, SCHEDULE_LEN, Schedule, ScheduleStatus, TIME_ZONE,

@@ -155,6 +155,8 @@ function showSettings(state) {
   setValue("data", state.data_khz);
   setValue("current", state.current_ma);
   pixelCount = state.pixels;
+  const word = (flag) => (flag ? "set" : "not set");
+  $("remote-state").textContent = "URL " + word(state.remote_url_set) + ", key " + word(state.remote_key_set) + ".";
 }
 
 function show(state) {
@@ -380,6 +382,43 @@ function onUseToken() {
   $("token-out").textContent = "This browser uses the token.";
 }
 
+/** Send one remote setting. An empty text deletes it. */
+async function postRemote(path, text) {
+  const reply = await fetch(path, { method: "POST", body: text, headers: authHeaders() });
+  const data = await reply.json();
+  if (!reply.ok) {
+    throw new Error(data.error || "error " + reply.status);
+  }
+}
+
+/** Return the writes for the filled fields. An empty field keeps the old value. */
+function remoteWrites(url, key) {
+  return [["/api/remote-url", url], ["/api/remote-key", key]].filter(([, text]) => text);
+}
+
+/** Run the writes. The page never shows the key and does not read it back. */
+function writeRemote(writes, done) {
+  Promise.all(writes.map(([path, text]) => postRemote(path, text)))
+    .then(() => {
+      $("remote-url").value = "";
+      $("remote-key").value = "";
+      $("remote-out").textContent = done;
+      return refresh();
+    })
+    .catch((error) => {
+      $("remote-out").textContent = "Remote failed: " + error.message;
+    });
+}
+
+function onRemote(event) {
+  event.preventDefault();
+  writeRemote(remoteWrites($("remote-url").value.trim(), $("remote-key").value.trim()), "Saved.");
+}
+
+function onRemoteDelete() {
+  writeRemote([["/api/remote-url", ""], ["/api/remote-key", ""]], "Deleted.");
+}
+
 const MAP_FORMAT = "choinka-map";
 const MAP_MAGIC = 0xd0;
 const MAP_VERSION = 1;
@@ -572,6 +611,8 @@ function bind() {
   $("ota-form").addEventListener("submit", onFirmware);
   $("token-form").addEventListener("submit", onToken);
   $("token-use").addEventListener("click", onUseToken);
+  $("remote-form").addEventListener("submit", onRemote);
+  $("remote-delete").addEventListener("click", onRemoteDelete);
 }
 
 /** Ask for the state again. A running game needs a fast poll for the score. */

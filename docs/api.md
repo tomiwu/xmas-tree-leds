@@ -44,6 +44,35 @@ curl -X POST -H 'Authorization: Bearer new-token-value' --data '' http://choinka
 
 The token is plain text on the network (HTTP, not HTTPS). Use it on a trusted Wi-Fi or through a VPN.
 
+## Remote link
+
+The tree can get signed commands from a relay (ADR 0003). The board connects out over WebSocket with TLS. It opens no port.
+
+- `POST /api/remote-url` saves the relay URL from the body. The URL starts with `wss://` and has 128 bytes at most. An empty body deletes it. A bad URL gives status 400 with `BadRemoteUrl`.
+- `POST /api/remote-key` saves the shared key from the body: 64 hex characters (32 bytes). An empty body deletes it. A bad key gives status 400 with `BadRemoteKey`.
+- Both routes need the Bearer token when a token is set.
+- `GET /api/state` has `remote_url_set` and `remote_key_set`. It never gives the URL or the key.
+- The page has a form "Remote" in Settings. The key field is a password field. The page does not read the key back.
+
+The remote task connects only when the station has a Wi-Fi, the URL is set and the key is set. On the hotspot `Choinka` it does nothing.
+
+Connection rules:
+
+- The client sends a WebSocket ping each 30 s. The board closes the link when no frame comes in 90 s.
+- After a close, the board waits 2 s, 4 s, 8 s, up to 300 s, plus a random 0 to 25 percent. A connection of 60 s or more sets the wait back to 2 s.
+- The board reconnects after the close of the Kody session (each 24 h).
+- A new URL closes the link. The board then connects to the new URL at once. The remote task reads the URL and the key again each second.
+- A text frame from the relay is one envelope (`v1 <key_id> <counter> <mac> <command>`). The relay may send only `on`, `off`, `effect`, `brightness`, `speed`, `color`, `scale`, `seed`, `palette`, `auto` and `status`. Other commands give the result `not_allowed`.
+- After each envelope, and each 60 s, the board sends one text frame:
+
+```json
+{"t":"status","seq":42,"result":"ok","effect":"rainbow_height","brightness":60,"speed":50,"scale_mm":1000,"seed":0,"palette":"custom","color_a":"ffffff","color_b":"000000","on":true,"uptime_s":1234,"fw":"8a95dca0"}
+```
+
+- `seq` is the last accepted counter. `result` is `ok`, `bad_mac`, `replay`, `bad_format`, `unknown_key`, `not_allowed`, `store_failed` or the name of the parser error.
+- The log lines are `remote: connecting`, `remote: connected`, `remote: disconnected, retry in <n> s` and `remote: envelope <seq> rejected: <reason>`. They have no key, no MAC and no URL.
+- With no relay, the tree keeps its last effect and settings. The page, the hotspot and the games work as before.
+
 ## Setting commands
 
 `POST /api/cmd` also takes these commands: `pixels <n>`, `order <name>`, `data <khz>`, `current <ma>`, `captive on|off`, `forget map` and `forget wifi`. The state has the fields `order`, `data_khz` and `current_ma`. See [move.md](move.md) for the ranges and the steps.

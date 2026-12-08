@@ -6,9 +6,11 @@ mod nvs;
 mod ota;
 mod pins;
 mod pixels;
+mod remote;
 mod time;
 mod wifi;
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -75,6 +77,18 @@ fn main() -> Result<(), EspError> {
     let engine = Arc::new(Mutex::new(engine));
     let clock = Instant::now();
     spawn_render_task(Arc::clone(&engine), clock).expect("the render task starts");
+    // The remote task connects only while the station has a Wi-Fi.
+    let online = Arc::new(AtomicBool::new(false));
+    let remote_started = remote::spawn(
+        Arc::clone(&engine),
+        NvsStore::new(partition.clone())?,
+        NvsStore::new(partition.clone())?,
+        Arc::clone(&online),
+        clock,
+    );
+    if let Err(error) = remote_started {
+        log::warn!("remote: the task did not start: {error}");
+    }
 
     let driver = EspWifi::new(peripherals.modem, sysloop.clone(), Some(partition))?;
     let mut radio = EspWifiControl::new(BlockingWifi::wrap(driver, sysloop)?, hotspot_password);
@@ -92,6 +106,7 @@ fn main() -> Result<(), EspError> {
         log::warn!("dns: the captive portal is not available: {error}");
     }
     let mut state = manager.state();
+    online.store(state == WifiState::Connected, Ordering::Relaxed);
     log::info!("wifi: {state:?}");
     log_free_stack();
     let mut sntp: Option<Result<EspSntp<'static>, EspError>> = None;
@@ -121,6 +136,7 @@ fn main() -> Result<(), EspError> {
         }
         if manager.state() != state {
             state = manager.state();
+            online.store(state == WifiState::Connected, Ordering::Relaxed);
             captive::set_hotspot_active(state.is_hotspot());
             log::info!("wifi: {state:?}");
         }

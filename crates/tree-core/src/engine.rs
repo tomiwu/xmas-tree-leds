@@ -20,6 +20,7 @@ use crate::spiral::Positions;
 use crate::storage::{CONFIG_LEN, decode_config, encode_config};
 
 mod look;
+mod remote;
 mod schedule;
 mod settings;
 

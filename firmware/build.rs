@@ -2,6 +2,7 @@ fn main() {
     check_chip_feature();
     emit_hotspot_password();
     emit_api_token();
+    emit_commit();
     compress_page();
     embuild::espidf::sysenv::output();
 }
@@ -54,6 +55,21 @@ fn emit_hotspot_password() {
         "{PASSWORD_KEY} must have 8 to 63 bytes (WPA2)"
     );
     println!("cargo:rustc-env=CHOINKA_DEFAULT_HOTSPOT_PASSWORD={password}");
+}
+
+/// Pass the short git commit to the firmware as `CHOINKA_FW_COMMIT`. The status
+/// frame of the remote link shows it. Without git, the value is `unknown`.
+fn emit_commit() {
+    println!("cargo:rerun-if-changed=../.git/HEAD");
+    let output = std::process::Command::new("git")
+        .args(["rev-parse", "--short=8", "HEAD"])
+        .output();
+    let commit = output
+        .ok()
+        .filter(|output| output.status.success())
+        .and_then(|output| String::from_utf8(output.stdout).ok())
+        .map_or_else(|| "unknown".to_string(), |text| text.trim().to_string());
+    println!("cargo:rustc-env=CHOINKA_FW_COMMIT={commit}");
 }
 
 const TOKEN_KEY: &str = "CHOINKA_API_TOKEN";

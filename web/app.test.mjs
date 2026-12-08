@@ -16,7 +16,7 @@ const page = {
 };
 vm.createContext(page);
 vm.runInContext(readFileSync(new URL("./app.js", import.meta.url), "utf8"), page);
-const { crc32, mapToJson, jsonToMap, fetchMap, scoreText, scanLine, gameLine, wallsLine, wallsOn, holdAction, sendPaddle } = page;
+const { crc32, mapToJson, jsonToMap, fetchMap, scoreText, scanLine, gameLine, wallsLine, wallsOn, holdAction, sendPaddle, remoteWrites } = page;
 
 /** The record that `encode_positions` of `tree-core` gives for these positions. Same bytes as in `map.rs`. */
 const RECORD_HEX = "d00102000100feff03002c0170fef401f98cd6ec";
@@ -161,4 +161,11 @@ test("the Walls switch reads the saved state", () => {
   assert.equal(wallsOn({ walls: "on" }), true);
   assert.equal(wallsOn({ walls: "off" }), false);
   assert.equal(wallsOn({}), false);
+});
+
+test("remote writes keep only the filled fields", () => {
+  const writes = (url, key) => JSON.stringify(remoteWrites(url, key));
+  assert.equal(writes("wss://a.test", ""), '[["/api/remote-url","wss://a.test"]]');
+  assert.equal(writes("", "ab"), '[["/api/remote-key","ab"]]');
+  assert.equal(writes("", ""), "[]");
 });
