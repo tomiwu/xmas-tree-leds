@@ -38,7 +38,7 @@ impl Dir {
 }
 
 /// Return the column after one step. The columns wrap around the tree.
-fn wrap_col(col: usize, dir: Dir) -> usize {
+pub(crate) fn wrap_col(col: usize, dir: Dir) -> usize {
     match dir {
         Dir::Left => (col + COLS - 1) % COLS,
         Dir::Right => (col + 1) % COLS,

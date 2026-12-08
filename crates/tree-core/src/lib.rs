@@ -9,6 +9,7 @@ extern crate std;
 
 pub mod api;
 pub mod auth;
+pub mod breakout;
 pub mod buf;
 pub mod color;
 pub mod command;
@@ -40,6 +41,7 @@ pub mod vec3;
 pub mod wire;
 
 pub use auth::{Auth, AuthError, Authorization, Decision, TOKEN_KEY, TOKEN_MAX, TOKEN_MIN, Token};
+pub use breakout::{Breakout, BreakoutPhase};
 pub use color::{Hsv, Rgb, hsv_to_rgb, rgb_to_hsv};
 pub use command::{Command, ParseError, Slot, parse};
 pub use config::{Config, DataSpeed, NAME_MAX, WifiMode};
