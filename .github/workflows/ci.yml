@@ -68,6 +68,8 @@ jobs:
         with:
           node-version: 24
       - run: node --test web/app.test.mjs
+      # Tests of the Kody relay app (issue 93). They use fakes and need no Kody and no network.
+      - run: scripts/kody-tests.sh
       # Unit tests of the Sandcastle loop helpers (.sandcastle/lib), with the fake-PAT redaction test.
       - run: scripts/loop-tests.sh
       - run: scripts/web-size.sh

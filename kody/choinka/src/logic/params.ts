@@ -1,0 +1,50 @@
+// Turn the parameters of an effect into command lines. The order matters:
+// `palette` sets both colours, so `color a` and `color b` come after it.
+import { RelayError } from "./errors.ts";
+
+export interface EffectParams {
+  effect?: string;
+  palette?: string;
+  color_a?: string;
+  color_b?: string;
+  scale_mm?: number;
+  seed?: number;
+  speed?: number;
+  brightness?: number;
+}
+
+type Rule = [key: keyof EffectParams, valid: (value: unknown) => boolean, line: (value: never) => string];
+
+const isName = (v: unknown) => typeof v === "string" && /^[a-z0-9_]{1,32}$/.test(v);
+const isHex = (v: unknown) => typeof v === "string" && /^#?[0-9a-fA-F]{6}$/.test(v);
+const isInt = (min: number, max: number) => (v: unknown) =>
+  typeof v === "number" && Number.isInteger(v) && v >= min && v <= max;
+const hex = (v: string) => v.replace("#", "").toLowerCase();
+
+const RULES: Rule[] = [
+  ["effect", isName, (v: string) => `effect ${v}`],
+  ["palette", isName, (v: string) => `palette ${v}`],
+  ["color_a", isHex, (v: string) => `color a ${hex(v)}`],
+  ["color_b", isHex, (v: string) => `color b ${hex(v)}`],
+  ["scale_mm", isInt(50, 10000), (v: number) => `scale ${v}`],
+  ["seed", isInt(0, 4294967295), (v: number) => `seed ${v}`],
+  ["speed", isInt(0, 100), (v: number) => `speed ${v}`],
+  ["brightness", isInt(0, 100), (v: number) => `brightness ${v}`],
+];
+
+function lineFor(rule: Rule, params: Record<string, unknown>): string[] {
+  const [key, valid, line] = rule;
+  const value = params[key];
+  if (value === undefined) return [];
+  if (!valid(value)) throw new RelayError("bad_param", `the value of ${key} is not valid`);
+  return [line(value as never)];
+}
+
+export function commandsFor(params: EffectParams): string[] {
+  const known = RULES.map((rule) => rule[0] as string);
+  const unknown = Object.keys(params).filter((key) => !known.includes(key));
+  if (unknown.length > 0) throw new RelayError("unknown_param", `unknown parameter: ${unknown[0]}`);
+  const lines = RULES.flatMap((rule) => lineFor(rule, params as Record<string, unknown>));
+  if (lines.length === 0) throw new RelayError("empty", "give at least one parameter");
+  return lines;
+}
