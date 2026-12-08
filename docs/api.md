@@ -61,6 +61,7 @@ Connection rules:
 - The client sends a WebSocket ping each 30 s. The board closes the link when no frame comes in 90 s.
 - After a close, the board waits 2 s, 4 s, 8 s, up to 300 s, plus a random 0 to 25 percent. A connection of 60 s or more sets the wait back to 2 s.
 - The board reconnects after the close of the Kody session (each 24 h).
+- A new URL closes the link. The board then connects to the new URL at once. The remote task reads the URL and the key again each second.
 - A text frame from the relay is one envelope (`v1 <key_id> <counter> <mac> <command>`). The relay may send only `on`, `off`, `effect`, `brightness`, `speed`, `color`, `scale`, `seed`, `palette`, `auto` and `status`. Other commands give the result `not_allowed`.
 - After each envelope, and each 60 s, the board sends one text frame:
 

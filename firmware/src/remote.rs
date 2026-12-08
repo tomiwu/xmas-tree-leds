@@ -2,7 +2,7 @@
 //! is in `tree_core::remote_link`. This file only connects it to ESP-IDF.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::sync::{Arc, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -29,8 +29,16 @@ const CLIENT_STACK: usize = 8192;
 /// The time between two steps of the remote task.
 const TICK: Duration = Duration::from_millis(100);
 
-/// The longest wait for the first connection.
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+/// The longest wait of the client for one send.
+const SEND_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// The most events that wait for the remote task. The client drops more events,
+/// so a flood of frames cannot fill the heap. The pong timeout closes a link
+/// that lost its `Closed` event.
+const QUEUE: usize = 8;
+
+/// The time between two reads of the URL and the key from the store.
+const RELOAD_MS: u64 = 1_000;
 
 /// The git commit of the build (see `build.rs`).
 const FW: &str = env!("CHOINKA_FW_COMMIT");
@@ -92,10 +100,13 @@ fn client_config() -> EspWebSocketClientConfig<'static> {
     }
 }
 
-fn start_client(url: &str, tx: Sender<Event>) -> Result<EspWebSocketClient<'static>, LinkError> {
-    EspWebSocketClient::new(url, &client_config(), CONNECT_TIMEOUT, move |event| {
+fn start_client(
+    url: &str,
+    tx: SyncSender<Event>,
+) -> Result<EspWebSocketClient<'static>, LinkError> {
+    EspWebSocketClient::new(url, &client_config(), SEND_TIMEOUT, move |event| {
         if let Some(event) = map_event(event) {
-            tx.send(event).ok();
+            tx.try_send(event).ok();
         }
     })
     .map_err(|_| LinkError)
@@ -104,7 +115,7 @@ fn start_client(url: &str, tx: Sender<Event>) -> Result<EspWebSocketClient<'stat
 impl RemoteLink for EspLink {
     fn connect(&mut self, url: &str) -> Result<(), LinkError> {
         self.close();
-        let (tx, rx) = channel();
+        let (tx, rx) = sync_channel(QUEUE);
         self.client = Some(start_client(url, tx)?);
         self.events = Some(rx);
         Ok(())
@@ -153,8 +164,46 @@ impl Target for Shared {
     }
 }
 
+/// The URL and the key, as the remote task read them from the store.
+struct Settings {
+    store: NvsStore,
+    url: Option<String>,
+    keys: Option<KeyRing>,
+    loaded_ms: Option<u64>,
+}
+
+impl Settings {
+    fn new(store: NvsStore) -> Self {
+        Self {
+            store,
+            url: None,
+            keys: None,
+            loaded_ms: None,
+        }
+    }
+
+    /// Read the settings again each `RELOAD_MS` while the station is online.
+    /// Offline, the task reads nothing (a flash read stops the cache).
+    /// A return to the Wi-Fi reads them at once.
+    fn refresh(&mut self, online: bool, now_ms: u64) {
+        if !online {
+            self.loaded_ms = None;
+            return;
+        }
+        if self
+            .loaded_ms
+            .is_some_and(|at| now_ms.saturating_sub(at) < RELOAD_MS)
+        {
+            return;
+        }
+        self.url = load_url(&self.store).map(|url| url.as_str().to_string());
+        self.keys = load_key(&self.store).map(|key| KeyRing::new(KEY_ID, key));
+        self.loaded_ms = Some(now_ms);
+    }
+}
+
 /// Run the remote task for ever. The task reads the URL and the key from the
-/// store at each step, so a change on the page applies at once.
+/// store each second, so a change on the page applies soon.
 fn run(
     engine: SharedEngine,
     settings: NvsStore,
@@ -164,16 +213,18 @@ fn run(
 ) -> ! {
     let mut remote = Remote::new(EspLink::new(), CounterStore::new(counters), FW);
     let mut target = Shared(engine);
+    let mut settings = Settings::new(settings);
     loop {
-        let url = load_url(&settings);
-        let keys = load_key(&settings).map(|key| KeyRing::new(KEY_ID, key));
+        let now_ms = clock.elapsed().as_millis() as u64;
+        let online = online.load(Ordering::Relaxed);
+        settings.refresh(online, now_ms);
         let input = Inputs {
-            now_ms: clock.elapsed().as_millis() as u64,
+            now_ms,
             // SAFETY: `esp_random` has no precondition.
             rand: unsafe { esp_random() },
-            online: online.load(Ordering::Relaxed),
-            url: url.as_deref(),
-            keys: keys.as_ref(),
+            online,
+            url: settings.url.as_deref(),
+            keys: settings.keys.as_ref(),
         };
         remote.step(&input, &mut target);
         std::thread::sleep(TICK);

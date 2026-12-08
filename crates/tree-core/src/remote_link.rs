@@ -280,6 +280,15 @@ pub struct Remote<L, K> {
     backoff: Backoff,
     out: Buffer,
     fw: &'static str,
+    /// The fingerprint of the URL of the last step. A change closes the link.
+    url_id: u64,
+}
+
+/// Return a 64-bit FNV-1a hash of the text. The link keeps only this hash of the URL.
+fn fingerprint(text: &str) -> u64 {
+    text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    })
 }
 
 impl<L: RemoteLink, K: KvStore> Remote<L, K> {
@@ -292,14 +301,27 @@ impl<L: RemoteLink, K: KvStore> Remote<L, K> {
             backoff: Backoff::default(),
             out: Buffer::default(),
             fw,
+            url_id: 0,
         }
     }
 
     /// Do one step. The link runs only when `Inputs::ready` gives a value.
     pub fn step(&mut self, input: &Inputs<'_>, target: &mut impl Target) {
         match input.ready() {
-            Some((url, keys)) => self.advance(input, url, keys, target),
+            Some((url, keys)) => {
+                self.follow(url);
+                self.advance(input, url, keys, target);
+            }
             None => self.stop(),
+        }
+    }
+
+    /// A new URL closes the link. The next connect uses the new URL at once.
+    fn follow(&mut self, url: &str) {
+        let id = fingerprint(url);
+        if id != self.url_id {
+            self.stop();
+            self.url_id = id;
         }
     }
 
@@ -500,6 +522,7 @@ mod tests {
         online: bool,
         has_url: bool,
         has_key: bool,
+        url: &'static str,
         counter: u64,
     }
 
@@ -518,6 +541,7 @@ mod tests {
                 online: true,
                 has_url: true,
                 has_key: true,
+                url: URL,
                 counter: 0,
             }
         }
@@ -527,7 +551,7 @@ mod tests {
                 now_ms,
                 rand,
                 online: self.online,
-                url: self.has_url.then_some(URL),
+                url: self.has_url.then_some(self.url),
                 keys: self.has_key.then_some(&self.keys),
             };
             self.remote.step(&input, &mut self.engine);
@@ -641,6 +665,18 @@ mod tests {
         }
         assert!(!is_allowed("order grb"));
         assert!(!is_allowed(""));
+    }
+
+    #[test]
+    fn a_new_url_closes_the_link_and_connects_to_it_at_once() {
+        let mut rig = Rig::new();
+        rig.connect(0);
+        rig.step(1_000, 0);
+        assert_eq!(rig.remote.link.closes, 0);
+        rig.url = "wss://other.test/ws/board";
+        rig.step(2_000, 0);
+        assert_eq!(rig.remote.link.closes, 1);
+        assert_eq!(rig.remote.link.urls, [URL, "wss://other.test/ws/board"]);
     }
 
     #[test]

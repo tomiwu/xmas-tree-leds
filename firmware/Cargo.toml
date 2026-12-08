@@ -24,13 +24,13 @@ embuild = "0.33.7"
 [[package.metadata.esp-idf-sys.extra_components]]
 remote_component = { name = "espressif/mdns", version = "1.15.1" }
 
+# The WebSocket client component of ESP-IDF (ADR 0003). It gives `esp_idf_svc::ws::client`.
+[[package.metadata.esp-idf-sys.extra_components]]
+remote_component = { name = "espressif/esp_websocket_client", version = "1.8.0" }
+
 [profile.release]
 opt-level = "s"
 
 [profile.dev]
 debug = true
 opt-level = "z"
-
-# The WebSocket client component of ESP-IDF (ADR 0003). It gives `esp_idf_svc::ws::client`.
-[[package.metadata.esp-idf-sys.extra_components]]
-remote_component = { name = "espressif/esp_websocket_client", version = "1.8.0" }
