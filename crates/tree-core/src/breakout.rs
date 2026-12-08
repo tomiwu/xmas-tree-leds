@@ -8,9 +8,9 @@ use crate::snake::{Dir, wrap_col};
 /// The width of the paddle in cells.
 const PADDLE_WIDTH: usize = 3;
 /// The number of rows of blocks. They are the top rows.
-const BLOCK_ROWS: usize = 4;
+pub(crate) const BLOCK_ROWS: usize = 4;
 /// The lowest row of blocks.
-const FIRST_BLOCK_ROW: usize = ROWS - BLOCK_ROWS;
+pub(crate) const FIRST_BLOCK_ROW: usize = ROWS - BLOCK_ROWS;
 /// The number of lives of a new game.
 const START_LIVES: u8 = 3;
 /// The time between two steps at the start, in milliseconds.
@@ -291,6 +291,16 @@ impl Breakout {
     pub fn step_ms(&self) -> u64 {
         let gain = FASTER_MS * (u64::from(self.score) / BLOCKS_PER_GROUP);
         START_STEP_MS.saturating_sub(gain).max(MIN_STEP_MS)
+    }
+}
+
+#[cfg(test)]
+impl Breakout {
+    /// Test helper: keep one block, and set the lives. The paddle and the ball stay.
+    pub(crate) fn keep_one_block(&mut self, col: usize, row: usize, lives: u8) {
+        self.blocks = CellSet::empty();
+        self.blocks.insert(cell_of(col, row));
+        self.lives = lives;
     }
 }
 

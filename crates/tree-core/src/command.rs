@@ -7,6 +7,7 @@ use crate::color::Rgb;
 use crate::config::{CURRENT_MAX_MA, CURRENT_MIN_MA, DataSpeed};
 use crate::effect::find_effect;
 use crate::frame::MAX_PIXELS;
+use crate::game::GameKind;
 use crate::order::ColorOrder;
 use crate::playlist::MAX_AUTO_SECONDS;
 use crate::ports::StoreError;
@@ -55,10 +56,14 @@ pub enum Command {
     ForgetMap,
     /// Delete the saved Wi-Fi data. The tree restarts and makes the hotspot.
     ForgetWifi,
-    /// Start a Snake game. A game that runs restarts.
-    GameStart,
+    /// Start a game. A game that runs ends. The new game replaces it.
+    GameStart(GameKind),
     /// Turn the snake.
     GameTurn(Dir),
+    /// Move the Breakout paddle one cell and hold it to the left or to the right.
+    PaddleHold(Dir),
+    /// Stop the held Breakout paddle.
+    PaddleRelease,
     /// End the game. The tree shows the effect again.
     GameStop,
     /// Turn the Snake walls on or off. The setting applies at the next move.
@@ -94,9 +99,10 @@ pub enum ParseError {
     UnknownForgetTarget,
     /// The switch word is not `on` or `off`.
     UnknownSwitch,
-    /// The word after `game` is not `snake`.
+    /// The word after `game` is not `snake` or `breakout`.
     UnknownGame,
     /// The word after `game snake` is not `start`, `stop`, `walls`, `left`, `right`, `up` or `down`.
+    /// The word after `game breakout` is not `start`, `stop`, `left`, `right` or `release`.
     UnknownGameAction,
     /// The word after `schedule` is not `on` or `clear`, or the word after the first time is not `off`.
     UnknownScheduleAction,
@@ -292,21 +298,43 @@ fn parse_window(words: &mut Words) -> Result<Command, ParseError> {
     Ok(Command::Schedule(Some(schedule)))
 }
 
-/// Parse the words after `game`: `snake` and an action.
-fn parse_game(words: &mut Words) -> Result<Command, ParseError> {
-    if next_word(words)? != "snake" {
-        return Err(ParseError::UnknownGame);
+type GameParser = fn(&str, &mut Words) -> Result<Command, ParseError>;
+
+/// Return the parser for the action words of a game.
+fn game_parser(name: &str) -> Option<GameParser> {
+    match name {
+        "snake" => Some(parse_snake),
+        "breakout" => Some(parse_breakout),
+        _ => None,
     }
-    parse_game_action(next_word(words)?, words)
 }
 
-fn parse_game_action(word: &str, words: &mut Words) -> Result<Command, ParseError> {
+/// Parse the words after `game`: a game name and an action.
+fn parse_game(words: &mut Words) -> Result<Command, ParseError> {
+    let parser = game_parser(next_word(words)?).ok_or(ParseError::UnknownGame)?;
+    parser(next_word(words)?, words)
+}
+
+fn parse_snake(word: &str, words: &mut Words) -> Result<Command, ParseError> {
     match word {
         "walls" => parse_flag(next_word(words)?).map(Command::SnakeWalls),
-        "start" => Ok(Command::GameStart),
+        "start" => Ok(Command::GameStart(GameKind::Snake)),
         "stop" => Ok(Command::GameStop),
         _ => Dir::from_name(word)
             .map(Command::GameTurn)
+            .ok_or(ParseError::UnknownGameAction),
+    }
+}
+
+/// Parse the action of Breakout. The action has no more words.
+fn parse_breakout(word: &str, _words: &mut Words) -> Result<Command, ParseError> {
+    match word {
+        "start" => Ok(Command::GameStart(GameKind::Breakout)),
+        "stop" => Ok(Command::GameStop),
+        "release" => Ok(Command::PaddleRelease),
+        _ => Dir::from_name(word)
+            .filter(|dir| matches!(dir, Dir::Left | Dir::Right))
+            .map(Command::PaddleHold)
             .ok_or(ParseError::UnknownGameAction),
     }
 }
@@ -419,8 +447,26 @@ mod tests {
     }
 
     #[test]
+    fn breakout_commands() {
+        let cases = [
+            ("start", Command::GameStart(GameKind::Breakout)),
+            ("stop", Command::GameStop),
+            ("left", Command::PaddleHold(Dir::Left)),
+            ("right", Command::PaddleHold(Dir::Right)),
+            ("release", Command::PaddleRelease),
+        ];
+        for (word, command) in cases {
+            let line = std::format!("game breakout {word}");
+            assert_eq!(parse(&line), Ok(command), "{line}");
+        }
+    }
+
+    #[test]
     fn game_commands() {
-        assert_eq!(parse("game snake start"), Ok(Command::GameStart));
+        assert_eq!(
+            parse("game snake start"),
+            Ok(Command::GameStart(GameKind::Snake))
+        );
         assert_eq!(parse("game snake stop"), Ok(Command::GameStop));
         for (word, dir) in [
             ("left", Dir::Left),
@@ -501,6 +547,12 @@ mod tests {
             ("game", ParseError::MissingArgument),
             ("game snake", ParseError::MissingArgument),
             ("game chess start", ParseError::UnknownGame),
+            ("game breakout", ParseError::MissingArgument),
+            ("game breakout jump", ParseError::UnknownGameAction),
+            ("game breakout up", ParseError::UnknownGameAction),
+            ("game breakout walls on", ParseError::UnknownGameAction),
+            ("game breakout left now", ParseError::ExtraArgument),
+            ("game breakout release now", ParseError::ExtraArgument),
             ("game snake jump", ParseError::UnknownGameAction),
             ("game snake left now", ParseError::ExtraArgument),
             ("game snake walls", ParseError::MissingArgument),
