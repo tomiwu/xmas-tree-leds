@@ -153,3 +153,7 @@ The ESP32 cannot run a Tailscale client (PRD open item O6). Use a subnet router 
 4. The bot calls `http://choinka.local` or the fixed IP of the tree through the subnet router. The name `choinka.local` (mDNS) may not work through Tailscale. Use the fixed IP then.
 
 Set an API token before you open the tree to the bot. The subnet router does not add a login to the tree. This is not in version 0.1.
+
+### Games tab
+
+The control page has the tabs Lights and Games. The Games tab holds Snake and Breakout. The page sends `game breakout left` or `game breakout right` when the player presses a paddle button. It sends `game breakout release` when the player lifts the finger, when the browser cancels the press, or when the page loses the focus.

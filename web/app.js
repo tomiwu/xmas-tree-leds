@@ -40,15 +40,45 @@ function describe(state) {
   return power + ", effect " + state.effect + ", " + state.pixels + " pixels" + scan;
 }
 
-/** Return the text of the score. It is empty when no game runs. */
+/** Return the text of the score. It is empty when no game runs. Breakout also shows the lives. */
 function scoreText(state) {
-  const names = { playing: "score ", over: "game over, score " };
-  return state.game in names ? names[state.game] + state.score : "";
+  const names = { playing: "score ", over: "game over, score ", won: "you win, score " };
+  if (!(state.game in names)) {
+    return "";
+  }
+  const lives = state.game === "playing" && state.play === "breakout" ? ", lives " + state.lives : "";
+  return names[state.game] + state.score + lives;
+}
+
+/** Return the text of the score for one game. The other game shows nothing. */
+function scoreOf(state, play) {
+  return state.play === play ? scoreText(state) : "";
+}
+
+/** Return the label of a start button. A finished game offers a new game. */
+function startLabel(state, play, name) {
+  const finished = state.play === play && (state.game === "over" || state.game === "won");
+  return finished ? "Play again" : "Start " + name;
 }
 
 function showGame(state) {
-  $("score-out").textContent = scoreText(state);
-  $("snake-start").textContent = state.game === "over" ? "Play again" : "Start Snake";
+  $("score-out").textContent = scoreOf(state, "snake");
+  $("snake-start").textContent = startLabel(state, "snake", "Snake");
+  $("breakout-out").textContent = scoreOf(state, "breakout");
+  $("breakout-start").textContent = startLabel(state, "breakout", "Breakout");
+}
+
+/** Return the command line of a game. The action is `start`, `stop`, a direction or `release`. */
+function gameLine(game, action) {
+  return "game " + game + " " + action;
+}
+
+/** Return the paddle action of a pointer event, or null when the event needs no command. */
+function holdAction(type, dir) {
+  if (type === "pointerdown") {
+    return dir || null;
+  }
+  return ["pointerup", "pointercancel", "blur"].includes(type) ? "release" : null;
 }
 
 /** Return the command of the scan button. It stops a running scan. */
@@ -168,12 +198,8 @@ function onEffect(event) {
   }
 }
 
-function onSnakeStart() {
-  command("game snake start");
-}
-
-function onSnakeStop() {
-  command("game snake stop");
+function onGame(game, action) {
+  return () => command(gameLine(game, action));
 }
 
 function onSnakePad(event) {
@@ -181,6 +207,57 @@ function onSnakePad(event) {
   if (dir) {
     command("game snake " + dir);
   }
+}
+
+let held = false;
+
+/** Send the hold of a Breakout button, or the release of it. */
+function onHold(event) {
+  const action = holdAction(event.type, event.currentTarget.dataset.dir);
+  if (action) {
+    held = action !== "release";
+    command(gameLine("breakout", action));
+  }
+}
+
+/** The page loses the focus. Release the paddle when a button is held. */
+function onBlur() {
+  if (held) {
+    held = false;
+    command(gameLine("breakout", holdAction("blur")));
+  }
+}
+
+/** Keep the pointer on the button. Then `pointerup` also comes when the finger leaves it. */
+function onHoldStart(event) {
+  event.currentTarget.setPointerCapture(event.pointerId);
+  onHold(event);
+}
+
+function bindHold(button) {
+  button.addEventListener("pointerdown", onHoldStart);
+  button.addEventListener("pointerup", onHold);
+  button.addEventListener("pointercancel", onHold);
+  button.addEventListener("contextmenu", (event) => event.preventDefault());
+}
+
+/** Show one panel of a group. The others hide. The buttons of the group show the choice. */
+function choose(group, name) {
+  for (const button of document.querySelectorAll("[data-" + group + "-tab]")) {
+    button.setAttribute("aria-pressed", String(button.dataset[group + "Tab"] === name));
+  }
+  for (const panel of document.querySelectorAll("[data-" + group + "-panel]")) {
+    panel.hidden = panel.dataset[group + "Panel"] !== name;
+  }
+}
+
+function onChoose(group) {
+  return (event) => {
+    const name = event.target.dataset[group + "Tab"];
+    if (name) {
+      choose(group, name);
+    }
+  };
 }
 
 function onSlider(id) {
@@ -445,8 +522,14 @@ function bind() {
   $("power").addEventListener("click", onPower);
   $("effects").addEventListener("click", onEffect);
   $("scan-toggle").addEventListener("click", onScan);
-  $("snake-start").addEventListener("click", onSnakeStart);
-  $("snake-stop").addEventListener("click", onSnakeStop);
+  $("tabs").addEventListener("click", onChoose("page"));
+  $("games").addEventListener("click", onChoose("game"));
+  $("snake-start").addEventListener("click", onGame("snake", "start"));
+  $("snake-stop").addEventListener("click", onGame("snake", "stop"));
+  $("breakout-start").addEventListener("click", onGame("breakout", "start"));
+  $("breakout-stop").addEventListener("click", onGame("breakout", "stop"));
+  document.querySelectorAll("#breakout-pad button").forEach(bindHold);
+  window.addEventListener("blur", onBlur);
   $("snake-pad").addEventListener("click", onSnakePad);
   for (const id of ["brightness", "speed"]) {
     $(id).addEventListener("change", onSlider(id));

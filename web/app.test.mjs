@@ -7,15 +7,16 @@ import vm from "node:vm";
 // A stand-in for any object of the browser. All calls and reads give it back.
 const stub = new Proxy(function () {}, { get: () => stub, apply: () => stub, set: () => true });
 const page = {
-  document: { getElementById: () => stub, createElement: () => stub },
+  document: { getElementById: () => stub, createElement: () => stub, querySelectorAll: () => [] },
   fetch: () => stub,
   setInterval: () => 0,
   setTimeout: () => 0,
   localStorage: { getItem: () => null },
+  window: stub,
 };
 vm.createContext(page);
 vm.runInContext(readFileSync(new URL("./app.js", import.meta.url), "utf8"), page);
-const { crc32, mapToJson, jsonToMap, fetchMap, scoreText, scanLine } = page;
+const { crc32, mapToJson, jsonToMap, fetchMap, scoreText, scanLine, gameLine, holdAction } = page;
 
 /** The record that `encode_positions` of `tree-core` gives for these positions. Same bytes as in `map.rs`. */
 const RECORD_HEX = "d00102000100feff03002c0170fef401f98cd6ec";
@@ -94,6 +95,37 @@ test("the score text names the game state", () => {
   assert.equal(scoreText({ game: "playing", score: 4 }), "score 4");
   assert.equal(scoreText({ game: "over", score: 7 }), "game over, score 7");
   assert.equal(scoreText({ game: "off", score: 0 }), "");
+});
+
+test("the score text shows the score and the lives of Breakout", () => {
+  const state = (game, score, lives) => ({ play: "breakout", game, score, lives });
+  assert.equal(scoreText(state("playing", 4, 2)), "score 4, lives 2");
+  assert.equal(scoreText(state("over", 9, 0)), "game over, score 9");
+  assert.equal(scoreText(state("won", 4, 1)), "you win, score 4");
+  assert.equal(scoreText(state("off", 0, 0)), "");
+});
+
+test("the score text of Snake has no lives", () => {
+  assert.equal(scoreText({ play: "snake", game: "playing", score: 3, lives: 0 }), "score 3");
+});
+
+test("the game buttons send the commands of Breakout and Snake", () => {
+  assert.equal(gameLine("breakout", "start"), "game breakout start");
+  assert.equal(gameLine("breakout", "stop"), "game breakout stop");
+  assert.equal(gameLine("breakout", "left"), "game breakout left");
+  assert.equal(gameLine("breakout", "right"), "game breakout right");
+  assert.equal(gameLine("breakout", "release"), "game breakout release");
+  assert.equal(gameLine("snake", "start"), "game snake start");
+});
+
+test("a press holds the paddle and the other events release it", () => {
+  assert.equal(holdAction("pointerdown", "left"), "left");
+  assert.equal(holdAction("pointerdown", "right"), "right");
+  for (const type of ["pointerup", "pointercancel", "blur"]) {
+    assert.equal(holdAction(type, "left"), "release", type);
+  }
+  assert.equal(holdAction("pointerdown", undefined), null);
+  assert.equal(holdAction("pointermove", "left"), null);
 });
 
 test("the scan button starts a scan, or stops a scan that runs", () => {
