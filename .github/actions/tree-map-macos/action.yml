@@ -1,0 +1,35 @@
+name: Build the universal macOS tree-map
+description: Build `tree-map` for Apple silicon and Intel. Join both files with `lipo` into `dist/tree-map`.
+
+runs:
+  using: composite
+  steps:
+    # The root `rust-toolchain.toml` gives the Rust version. Add the two macOS targets.
+    - name: Install Rust and the two macOS targets
+      shell: bash
+      run: |
+        rustup toolchain install
+        rustup target add aarch64-apple-darwin x86_64-apple-darwin
+
+    - name: Build for each architecture
+      shell: bash
+      run: |
+        cargo build -p tree-map --release --locked --target aarch64-apple-darwin
+        cargo build -p tree-map --release --locked --target x86_64-apple-darwin
+
+    # Apple silicon runs only signed code. Sign the universal file again after `lipo`.
+    # A local signature (--sign -) is enough for a file that you run on your own Mac.
+    - name: Join the files into one universal binary
+      shell: bash
+      run: |
+        mkdir -p dist
+        lipo -create -output dist/tree-map \
+          target/aarch64-apple-darwin/release/tree-map \
+          target/x86_64-apple-darwin/release/tree-map
+        codesign --force --sign - dist/tree-map
+        archs="$(lipo -archs dist/tree-map)"
+        echo "architectures: $archs"
+        case " $archs " in
+          *" arm64 "*" x86_64 "* | *" x86_64 "*" arm64 "*) ;;
+          *) echo "the binary is not universal" >&2; exit 1 ;;
+        esac

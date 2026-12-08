@@ -196,3 +196,19 @@ jobs:
           path: firmware/target/xtensa-esp32s3-espidf/release/firmware
           if-no-files-found: error
           retention-days: 30
+
+  # This job is not required by branch protection. It builds the macOS binary for
+  # `docs/mapping-cli.md`. A pull request only builds. A push to `main` keeps the file.
+  tree-map-macos:
+    name: tree-map-macos
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/tree-map-macos
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push'
+        with:
+          name: tree-map-macos
+          path: dist/tree-map
+          if-no-files-found: error
+          retention-days: 30

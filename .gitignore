@@ -12,3 +12,7 @@ pkg
 qr-hotspot.svg
 qr-page.svg
 qr-sheet.html
+# Local output of tree-map. It comes from a real tree. Do not commit it.
+/choinka-map.json
+/choinka-map-preview.png
+/choinka-map-report.txt

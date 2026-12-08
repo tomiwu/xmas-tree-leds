@@ -46,9 +46,22 @@ jobs:
           path: dist/choinka-*.bin
           if-no-files-found: error
 
+  # The macOS binary of `tree-map` (docs/mapping-cli.md).
+  tree-map-macos:
+    name: tree-map-macos
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/tree-map-macos
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tree-map-macos
+          path: dist/tree-map
+          if-no-files-found: error
+
   release:
     name: release
-    needs: build
+    needs: [build, tree-map-macos]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -58,10 +71,17 @@ jobs:
           pattern: choinka-*
           path: dist
           merge-multiple: true
+      # The release file name tells the platform. The user renames it to `tree-map`.
+      - uses: actions/download-artifact@v4
+        with:
+          name: tree-map-macos
+          path: map
+      - name: Add the macOS tree-map to the release files
+        run: mv map/tree-map dist/tree-map-macos
       - name: Make the checksums
         working-directory: dist
         run: |
-          sha256sum choinka-*.bin > SHA256SUMS
+          sha256sum choinka-*.bin tree-map-macos > SHA256SUMS
           sha256sum --check SHA256SUMS
       # Keep the checksums as an artifact in each run. A manual run without a tag
       # makes no release, so this is the only copy of the checksums.
