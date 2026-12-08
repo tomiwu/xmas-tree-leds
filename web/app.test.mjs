@@ -16,7 +16,7 @@ const page = {
 };
 vm.createContext(page);
 vm.runInContext(readFileSync(new URL("./app.js", import.meta.url), "utf8"), page);
-const { crc32, mapToJson, jsonToMap, fetchMap, scoreText, scanLine, gameLine, wallsLine, wallsOn, holdAction, sendPaddle, remoteWrites } = page;
+const { crc32, mapToJson, jsonToMap, fetchMap, scoreText, scanLine, gameLine, wallsLine, wallsOn, holdAction, sendPaddle, remoteWrites, remoteLine } = page;
 
 /** The record that `encode_positions` of `tree-core` gives for these positions. Same bytes as in `map.rs`. */
 const RECORD_HEX = "d00102000100feff03002c0170fef401f98cd6ec";
@@ -168,4 +168,15 @@ test("remote writes keep only the filled fields", () => {
   assert.equal(writes("wss://a.test", ""), '[["/api/remote-url","wss://a.test"]]');
   assert.equal(writes("", "ab"), '[["/api/remote-key","ab"]]');
   assert.equal(writes("", ""), "[]");
+});
+
+test("the remote line shows each of the four states", () => {
+  for (const value of ["off", "connecting", "connected", "offline"]) {
+    assert.equal(remoteLine(value), "Remote: " + value);
+  }
+});
+
+test("an unknown or missing remote value shows offline", () => {
+  assert.equal(remoteLine("broken"), "Remote: offline");
+  assert.equal(remoteLine(undefined), "Remote: offline");
 });

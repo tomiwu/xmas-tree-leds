@@ -163,6 +163,12 @@ impl App {
         }
     }
 
+    /// Set the state of the remote link. Tests use it. The real link is in the firmware.
+    #[cfg(test)]
+    pub fn set_remote_state(&mut self, state: tree_core::RemoteState) {
+        self.engine.set_remote_state(state);
+    }
+
     /// Make an app that needs the API token. An empty text means no token.
     pub fn with_token(token: &str) -> Result<Self, AuthError> {
         let mut app = Self::new();
@@ -206,7 +212,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tree_core::EFFECTS;
+    use tree_core::{EFFECTS, RemoteState};
 
     const CSS: &str = "text/css; charset=utf-8";
     const JS: &str = "text/javascript; charset=utf-8";
@@ -433,6 +439,14 @@ mod tests {
         let mut app = App::new();
         let answer = app.handle(T0, &Method::Put, "/api/state", b"");
         assert_eq!(answer.status, 404);
+    }
+
+    #[test]
+    fn the_mock_server_sets_the_remote_state() {
+        let mut app = App::new();
+        assert!(text(&get(&mut app, "/api/state")).contains(r#""remote":"off""#));
+        app.set_remote_state(RemoteState::Connected);
+        assert!(text(&get(&mut app, "/api/state")).contains(r#""remote":"connected""#));
     }
 
     #[test]

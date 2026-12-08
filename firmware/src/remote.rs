@@ -17,6 +17,7 @@ use tree_core::Status;
 use tree_core::remote::{CounterStore, ENVELOPE_MAX, KEY_ID, KeyRing};
 use tree_core::remote_cfg::{load_key, load_url};
 use tree_core::remote_link::{Inputs, LinkError, LinkEvent, PING_MS, Remote, RemoteLink, Target};
+use tree_core::remote_state::RemoteState;
 
 use crate::http::SharedEngine;
 use crate::nvs::NvsStore;
@@ -164,6 +165,13 @@ impl Target for Shared {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .status()
+    }
+
+    fn set_remote_state(&mut self, state: RemoteState) {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .set_remote_state(state);
     }
 }
 

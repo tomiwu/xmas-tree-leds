@@ -15,6 +15,7 @@ use crate::command::ParseError;
 use crate::engine::{Engine, Status, hex};
 use crate::ports::{KvStore, PixelSink};
 use crate::remote::{CounterStore, KeyRing, RemoteError, open_envelope};
+use crate::remote_state::RemoteState;
 
 /// The first wait before a new connect, in milliseconds.
 pub const BACKOFF_MIN_MS: u64 = 2_000;
@@ -98,6 +99,9 @@ pub trait Target {
 
     /// Return the state for the status frame.
     fn status(&self) -> Status;
+
+    /// Write the state of the link. The page shows it.
+    fn set_remote_state(&mut self, state: RemoteState);
 }
 
 impl<S: PixelSink, K: KvStore> Target for Engine<S, K> {
@@ -107,6 +111,10 @@ impl<S: PixelSink, K: KvStore> Target for Engine<S, K> {
 
     fn status(&self) -> Status {
         Engine::status(self)
+    }
+
+    fn set_remote_state(&mut self, state: RemoteState) {
+        Engine::set_remote_state(self, state);
     }
 }
 
@@ -257,6 +265,23 @@ struct Active {
     status_at: u64,
 }
 
+impl Active {
+    /// The state for the page: `connected` after the event `Connected`.
+    fn remote_state(&self) -> RemoteState {
+        self.connected_at
+            .map_or(RemoteState::Connecting, |_| RemoteState::Connected)
+    }
+}
+
+/// The state for the page when the link is idle: `off` without a URL or a key.
+fn idle_state(input: &Inputs<'_>) -> RemoteState {
+    if input.url.is_none() || input.keys.is_none() {
+        RemoteState::Off
+    } else {
+        RemoteState::Offline
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 enum State {
     Idle,
@@ -282,6 +307,8 @@ pub struct Remote<L, K> {
     fw: &'static str,
     /// The fingerprint of the URL of the last step. A change closes the link.
     url_id: u64,
+    /// The state that the last step gave to the target. `None` before the first step.
+    shown: Option<RemoteState>,
 }
 
 /// Return a 64-bit FNV-1a hash of the text. The link keeps only this hash of the URL.
@@ -302,6 +329,7 @@ impl<L: RemoteLink, K: KvStore> Remote<L, K> {
             out: Buffer::default(),
             fw,
             url_id: 0,
+            shown: None,
         }
     }
 
@@ -313,6 +341,25 @@ impl<L: RemoteLink, K: KvStore> Remote<L, K> {
                 self.advance(input, url, keys, target);
             }
             None => self.stop(),
+        }
+        self.publish(input, target);
+    }
+
+    /// The state of the link for the page.
+    fn remote_state(&self, input: &Inputs<'_>) -> RemoteState {
+        match self.state {
+            State::Active(active) => active.remote_state(),
+            State::Waiting { .. } => RemoteState::Offline,
+            State::Idle => idle_state(input),
+        }
+    }
+
+    /// Give the state to the target when it changes.
+    fn publish(&mut self, input: &Inputs<'_>, target: &mut impl Target) {
+        let state = self.remote_state(input);
+        if self.shown != Some(state) {
+            self.shown = Some(state);
+            target.set_remote_state(state);
         }
     }
 
@@ -815,6 +862,55 @@ mod tests {
         rig.step(90_000, 0);
         assert_eq!(rig.remote.link.closes, 1);
         assert_eq!(rig.wait_ms(), 92_000);
+    }
+
+    fn shown(rig: &Rig) -> RemoteState {
+        rig.engine.status().remote
+    }
+
+    #[test]
+    fn the_state_is_off_without_a_url_or_a_key() {
+        for (url, key) in [(false, true), (true, false)] {
+            let mut rig = Rig::new();
+            (rig.has_url, rig.has_key) = (url, key);
+            rig.step(0, 0);
+            assert_eq!(shown(&rig), RemoteState::Off);
+        }
+    }
+
+    #[test]
+    fn the_state_is_offline_on_the_hotspot() {
+        let mut rig = Rig::new();
+        rig.online = false;
+        rig.step(0, 0);
+        assert_eq!(shown(&rig), RemoteState::Offline);
+    }
+
+    #[test]
+    fn the_state_follows_the_connection() {
+        let mut rig = Rig::new();
+        rig.step(0, 0);
+        assert_eq!(shown(&rig), RemoteState::Connecting);
+        rig.push(Ev::Connected);
+        rig.step(0, 0);
+        assert_eq!(shown(&rig), RemoteState::Connected);
+        rig.push(Ev::Closed);
+        rig.step(1_000, 0);
+        assert_eq!(shown(&rig), RemoteState::Offline);
+        rig.step(100_000, 0);
+        assert_eq!(shown(&rig), RemoteState::Connecting);
+    }
+
+    #[test]
+    fn a_closed_link_shows_offline_after_the_wi_fi_leaves() {
+        let mut rig = Rig::new();
+        rig.connect(0);
+        rig.online = false;
+        rig.step(1_000, 0);
+        assert_eq!(shown(&rig), RemoteState::Offline);
+        (rig.has_url, rig.has_key) = (false, false);
+        rig.step(2_000, 0);
+        assert_eq!(shown(&rig), RemoteState::Off);
     }
 
     #[test]

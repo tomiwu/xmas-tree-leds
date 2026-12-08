@@ -14,6 +14,7 @@ use crate::map::{MapError, clear_map, default_positions, load_positions, save_ma
 use crate::playlist::Playlist;
 use crate::ports::{KvStore, PixelSink, StoreError};
 use crate::power::{effective_percent, limit_power};
+use crate::remote_state::RemoteState;
 use crate::scan::{Scan, ScanPhase, fill_frame};
 use crate::schedule::{Schedule, ScheduleStatus, load_schedule};
 use crate::spiral::Positions;
@@ -73,6 +74,8 @@ pub struct Status {
     pub seed: u32,
     /// The palette name, or `custom`.
     pub palette: &'static str,
+    /// The state of the remote link.
+    pub remote: RemoteState,
 }
 
 fn on_off(flag: bool) -> &'static str {
@@ -105,7 +108,7 @@ impl fmt::Display for Status {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "power={} effect={} brightness={} speed={} a={} b={} auto={} scan={} game={} score={} schedule={} walls={} scale={} seed={} palette={}",
+            "power={} effect={} brightness={} speed={} a={} b={} auto={} scan={} game={} score={} schedule={} walls={} scale={} seed={} palette={} remote={}",
             on_off(self.on),
             self.effect,
             self.brightness,
@@ -121,6 +124,7 @@ impl fmt::Display for Status {
             self.scale_mm,
             self.seed,
             self.palette,
+            self.remote,
         )
     }
 }
@@ -196,6 +200,8 @@ pub struct Engine<S: PixelSink, K: KvStore> {
     scheduled_on: Option<bool>,
     now_ms: u64,
     restart_pending: bool,
+    /// The state that the remote task wrote last.
+    remote: RemoteState,
 }
 
 impl<S: PixelSink, K: KvStore> Engine<S, K> {
@@ -228,6 +234,7 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
             scheduled_on: None,
             now_ms: 0,
             restart_pending: false,
+            remote: RemoteState::default(),
         };
         engine
             .positions
@@ -347,6 +354,7 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
             scale_mm: self.look.scale_mm,
             seed: self.look.seed,
             palette: self.look.palette_name(),
+            remote: self.remote,
         }
     }
 
@@ -641,6 +649,21 @@ mod tests {
     }
 
     #[test]
+    fn the_status_text_ends_with_the_remote_state() {
+        let mut engine = engine();
+        for state in [
+            RemoteState::Off,
+            RemoteState::Connecting,
+            RemoteState::Connected,
+            RemoteState::Offline,
+        ] {
+            engine.set_remote_state(state);
+            let text = std::format!("{}", engine.status());
+            assert!(text.ends_with(&std::format!(" remote={}", state.name())));
+        }
+    }
+
+    #[test]
     fn status_shows_the_state() {
         let mut engine = engine();
         for line in [
@@ -657,7 +680,7 @@ mod tests {
         };
         assert_eq!(
             std::format!("{status}"),
-            "power=on effect=breathe brightness=70 speed=40 a=ffffff b=00ff10 auto=off scan=lead_off game=off score=0 schedule=none walls=off scale=1000 seed=0 palette=custom"
+            "power=on effect=breathe brightness=70 speed=40 a=ffffff b=00ff10 auto=off scan=lead_off game=off score=0 schedule=none walls=off scale=1000 seed=0 palette=custom remote=off"
         );
         assert!(engine.status().scanning);
         engine.execute_line("scan stop").unwrap();
@@ -1011,7 +1034,7 @@ mod tests {
         assert_eq!(game_status(&engine), GamePhase::Playing);
         assert!(last_frame(&engine).iter().any(|p| p.g > 0 && p.r == 0));
         assert!(std::format!("{}", engine.status()).ends_with(
-            "game=playing score=0 schedule=none walls=off scale=1000 seed=0 palette=custom"
+            "game=playing score=0 schedule=none walls=off scale=1000 seed=0 palette=custom remote=off"
         ));
     }
 
