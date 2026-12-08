@@ -365,12 +365,19 @@ mod tests {
 
     #[test]
     fn a_game_over_stays_over() {
-        let mut snake = snake_at(&[cell(3, 0)], Dir::Down, 1);
-        snake.step(false);
-        let body: std::vec::Vec<u8> = snake.body().collect();
-        snake.step(false);
-        assert!(snake.is_over());
-        assert_eq!(snake.body().collect::<std::vec::Vec<u8>>(), body);
+        let cases = [
+            (cell(3, 0), Dir::Down, false),
+            (cell(3, 0), Dir::Down, true),
+            (cell(COLS - 1, 2), Dir::Right, true),
+        ];
+        for (start, dir, walls) in cases {
+            let mut snake = snake_at(&[start], dir, 1);
+            snake.step(walls);
+            let body: std::vec::Vec<u8> = snake.body().collect();
+            snake.step(walls);
+            assert!(snake.is_over());
+            assert_eq!(snake.body().collect::<std::vec::Vec<u8>>(), body);
+        }
     }
 
     #[test]
