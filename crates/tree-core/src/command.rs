@@ -8,6 +8,7 @@ use crate::config::{CURRENT_MAX_MA, CURRENT_MIN_MA, DataSpeed};
 use crate::effect::find_effect;
 use crate::frame::MAX_PIXELS;
 use crate::game::GameKind;
+use crate::look::{CUSTOM, Palette, SCALE_MAX_MM, SCALE_MIN_MM, find_palette};
 use crate::order::ColorOrder;
 use crate::playlist::MAX_AUTO_SECONDS;
 use crate::ports::StoreError;
@@ -68,6 +69,12 @@ pub enum Command {
     GameStop,
     /// Turn the Snake walls on or off. The setting applies at the next move.
     SnakeWalls(bool),
+    /// Set the length of the spatial pattern in millimetres.
+    Scale(u16),
+    /// Set the seed of the random effects.
+    Seed(u32),
+    /// Use a palette. `None` means `custom`: the colours stay as they are.
+    Palette(Option<&'static Palette>),
 }
 
 /// An error from the parser.
@@ -108,6 +115,8 @@ pub enum ParseError {
     UnknownScheduleAction,
     /// A time is not `hh:mm` (00:00 to 23:59), or the two times are the same.
     BadTime,
+    /// The palette name is not `custom` or the name of a built-in palette.
+    UnknownPalette,
     /// The engine could not save the change in the store.
     StoreFailed,
 }
@@ -185,8 +194,30 @@ fn wire_parser(name: &str) -> Option<ArgParser> {
         "order" => Some(parse_order),
         "data" => Some(parse_data),
         "captive" => Some(parse_switch),
+        _ => look_parser(name),
+    }
+}
+
+/// Return the parser for a look command that has exactly one argument.
+fn look_parser(name: &str) -> Option<ArgParser> {
+    match name {
+        "scale" => Some(|w| parse_in(w, SCALE_MIN_MM, SCALE_MAX_MM).map(Command::Scale)),
+        "seed" => Some(|w| parse_seed(w).map(Command::Seed)),
+        "palette" => Some(parse_palette),
         _ => None,
     }
+}
+
+fn parse_seed(word: &str) -> Result<u32, ParseError> {
+    word.parse().map_err(number_error)
+}
+
+fn parse_palette(word: &str) -> Result<Command, ParseError> {
+    if word == CUSTOM {
+        return Ok(Command::Palette(None));
+    }
+    let palette = find_palette(word).ok_or(ParseError::UnknownPalette)?;
+    Ok(Command::Palette(Some(palette)))
 }
 
 fn parse_with_arg(name: &str, words: &mut Words) -> Result<Command, ParseError> {
@@ -388,6 +419,7 @@ fn parse_slot_ms(word: Option<&str>) -> Result<Option<u16>, ParseError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::look::PALETTES;
     use proptest::prelude::*;
 
     #[test]
@@ -402,6 +434,46 @@ mod tests {
         assert_eq!(parse("auto 30"), Ok(Command::Auto(Some(30))));
         assert_eq!(parse("auto 1"), Ok(Command::Auto(Some(1))));
         assert_eq!(parse("auto 3600"), Ok(Command::Auto(Some(3600))));
+    }
+
+    #[test]
+    fn look_commands() {
+        assert_eq!(parse("scale 500"), Ok(Command::Scale(500)));
+        assert_eq!(parse("scale 50"), Ok(Command::Scale(50)));
+        assert_eq!(parse("scale 10000"), Ok(Command::Scale(10_000)));
+        assert_eq!(parse("seed 0"), Ok(Command::Seed(0)));
+        assert_eq!(parse("seed 7"), Ok(Command::Seed(7)));
+        assert_eq!(parse("seed 4294967295"), Ok(Command::Seed(u32::MAX)));
+        assert_eq!(parse("palette custom"), Ok(Command::Palette(None)));
+        for palette in &PALETTES {
+            let line = std::format!("palette {}", palette.name);
+            assert_eq!(parse(&line), Ok(Command::Palette(Some(palette))));
+        }
+    }
+
+    #[test]
+    fn look_errors() {
+        let cases = [
+            ("scale 49", ParseError::OutOfRange),
+            ("scale 10001", ParseError::OutOfRange),
+            ("scale 99999999999", ParseError::OutOfRange),
+            ("scale big", ParseError::BadNumber),
+            ("scale -5", ParseError::BadNumber),
+            ("scale 1.5", ParseError::BadNumber),
+            ("scale", ParseError::MissingArgument),
+            ("scale 500 1", ParseError::ExtraArgument),
+            ("seed 4294967296", ParseError::OutOfRange),
+            ("seed -1", ParseError::BadNumber),
+            ("seed x", ParseError::BadNumber),
+            ("seed", ParseError::MissingArgument),
+            ("palette rainbow", ParseError::UnknownPalette),
+            ("palette Ice", ParseError::UnknownPalette),
+            ("palette", ParseError::MissingArgument),
+            ("palette ice warm", ParseError::ExtraArgument),
+        ];
+        for (line, error) in cases {
+            assert_eq!(parse(line), Err(error), "line {line:?}");
+        }
     }
 
     #[test]
@@ -603,8 +675,24 @@ mod tests {
         }
 
         #[test]
-        fn random_words_do_not_panic(line in "(on|off|effect|color|scan|auto|a|b|[0-9a-f]{0,7}| |-){0,8}") {
+        fn random_words_do_not_panic(line in "(on|off|effect|color|scan|auto|scale|seed|palette|ice|custom|a|b|[0-9a-f]{0,7}| |-){0,8}") {
             let _ = parse(&line);
+        }
+
+        #[test]
+        fn any_seed_round_trips(seed in any::<u32>()) {
+            let line = std::format!("seed {seed}");
+            prop_assert_eq!(parse(&line), Ok(Command::Seed(seed)));
+        }
+
+        #[test]
+        fn the_scale_range_decides(mm in 0u32..=20_000) {
+            let result = parse(&std::format!("scale {mm}"));
+            if (50..=10_000).contains(&mm) {
+                prop_assert_eq!(result, Ok(Command::Scale(mm as u16)));
+            } else {
+                prop_assert_eq!(result, Err(ParseError::OutOfRange));
+            }
         }
 
         #[test]

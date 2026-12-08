@@ -23,6 +23,7 @@ pub mod frame;
 pub mod game;
 pub mod gamma;
 pub mod grid;
+pub mod look;
 pub mod map;
 pub mod net;
 pub mod order;
@@ -53,6 +54,10 @@ pub use frame::{Frame, FrameError, MAX_PIXELS, PixelPos};
 pub use game::{Game, GameKind, GamePhase};
 pub use gamma::GammaTable;
 pub use grid::{ALL_CELLS, CELLS, COLS, CellSet, Grid, ROWS, RUNS};
+pub use look::{
+    CUSTOM, LOOK_KEY, Look, PALETTES, Palette, SCALE_DEFAULT_MM, SCALE_MAX_MM, SCALE_MIN_MM,
+    find_palette, load_look, save_look,
+};
 pub use map::{
     MAP_KEY, MAP_MAX, MapError, clear_map, default_positions, load_positions, parse_map, save_map,
 };
@@ -78,8 +83,8 @@ pub use snake::{Dir, Snake};
 pub use spiral::{MAX_LENGTH, MAX_TURNS, Positions, SpiralError, SpiralParams, spiral_positions};
 pub use stack::{STACK_WARN_BYTES, is_stack_low};
 pub use storage::{
-    CONFIG_LEN, StorageError, decode_config, decode_positions, encode_config, encode_positions,
-    positions_len,
+    CONFIG_LEN, LOOK_LEN, StorageError, decode_config, decode_look, decode_positions,
+    encode_config, encode_look, encode_positions, positions_len,
 };
 pub use vec3::Vec3;
 pub use wire::{
