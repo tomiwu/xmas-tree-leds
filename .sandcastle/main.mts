@@ -34,7 +34,7 @@ import { BLOCKED_LABEL, FAILED_LABEL, blockers, orderReady, shouldStopForCap, st
 import type { Issue } from "./lib/issues.mts";
 import { MODEL_NOT_AVAILABLE, classifyFailure, formatWarsaw, parseResetTime } from "./lib/limit.mts";
 import { parseEnvFile, redact, redactFolder, secretValues, wrapStream } from "./lib/redact.mts";
-import { retrySync } from "./lib/retry.mts";
+import { failureText, isTransientOutcome, retrySync } from "./lib/retry.mts";
 import { IdleWatch, MIN, descendants } from "./lib/watch.mts";
 
 const PROJECT = process.env.PROJECT ?? "xmas-tree-leds";
@@ -189,9 +189,15 @@ function run(cmd: string, args: string[], opts: SpawnSyncOptions = {}): SpawnSyn
 }
 const gh = (args: string[], opts: SpawnSyncOptions = {}) => run("gh", args, opts);
 
+// A transient failure (for example `gh` killed by the OOM killer, status null and empty stderr) that stays after the retries.
+class TransientCommandError extends Error {}
+
 function sh(cmd: string, args: string[]): string {
   const r = run(cmd, args);
-  if (r.status !== 0) throw new Error(`${cmd} ${args.slice(0, 2).join(" ")} failed: ${(r.stderr ?? "").trim().slice(0, 300)}`);
+  if (r.status !== 0) {
+    const text = `${cmd} ${args.slice(0, 2).join(" ")} failed: ${failureText(r).slice(0, 300)}`;
+    throw isTransientOutcome(r) ? new TransientCommandError(text) : new Error(text);
+  }
   return (r.stdout ?? "").trim();
 }
 
@@ -642,30 +648,38 @@ async function main() {
   let worked = 0;
 
   while (true) {
-    sh("git", ["checkout", "-q", "main"]);
-    sh("git", ["pull", "-q", "--rebase", "origin", "main"]);
-    const open = openSandcastleIssues();
-    if (!open.length) {
-      current = {};
-      setState("done");
-      await post("done");
-      console.log("All Sandcastle issues are closed. Stopping.");
-      return;
+    try {
+      sh("git", ["checkout", "-q", "main"]);
+      sh("git", ["pull", "-q", "--rebase", "origin", "main"]);
+      const open = openSandcastleIssues();
+      if (!open.length) {
+        current = {};
+        setState("done");
+        await post("done");
+        console.log("All Sandcastle issues are closed. Stopping.");
+        return;
+      }
+      const ready = readyIssues(open, skip);
+      if (shouldStopForCap(worked, MAX_ITERATIONS, ready.length)) { setState("done", { reason: "MAX_ITERATIONS" }); return; }
+      if (ready.length && lowDisk()) {
+        setState("waiting", { reason: `less than ${MIN_FREE_BYTES / 1024 ** 3} GB free on the disk` });
+      } else if (await runIssues(open, skip, ready)) {
+        worked++;
+        idlePosted = false;
+        continue;
+      } else {
+        current = {};
+        setState("waiting", { reason: "no issue to work on: blocked by an open issue, waiting for CI, or skipped", open: open.length });
+      }
+      if (!idlePosted) { await post("loop_idle"); idlePosted = true; }
+      await sleep(IDLE_POLL_MS);
+    } catch (e) {
+      if (!(e instanceof TransientCommandError)) throw e;
+      // Do not crash: wait one idle poll, then try the same pass again.
+      console.log(`Transient command failure: ${e.message}. Wait ${IDLE_POLL_MS / MIN} min and try again.`);
+      setState("waiting", { reason: `transient command failure: ${e.message}`.slice(0, 300) });
+      await sleep(IDLE_POLL_MS);
     }
-    const ready = readyIssues(open, skip);
-    if (shouldStopForCap(worked, MAX_ITERATIONS, ready.length)) { setState("done", { reason: "MAX_ITERATIONS" }); return; }
-    if (ready.length && lowDisk()) {
-      setState("waiting", { reason: `less than ${MIN_FREE_BYTES / 1024 ** 3} GB free on the disk` });
-    } else if (await runIssues(open, skip, ready)) {
-      worked++;
-      idlePosted = false;
-      continue;
-    } else {
-      current = {};
-      setState("waiting", { reason: "no issue to work on: blocked by an open issue, waiting for CI, or skipped", open: open.length });
-    }
-    if (!idlePosted) { await post("loop_idle"); idlePosted = true; }
-    await sleep(IDLE_POLL_MS);
   }
 }
 
