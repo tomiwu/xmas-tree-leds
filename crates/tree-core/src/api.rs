@@ -682,7 +682,7 @@ mod tests {
             .collect();
         let expected = std::format!(
             concat!(
-                r#"{{"on":true,"effect":"{}","brightness":100,"speed":25,"#,
+                r#"{{"on":true,"effect":"{}","brightness":100,"speed":70,"#,
                 r#""color_a":"ffffff","color_b":"000000","scanning":false,"#,
                 r#""game":"off","play":"none","lives":0,"score":0,"schedule":"none","walls":"off","#,
                 r#""effects":[{}],"pixels":3,"order":"rgb","data_khz":800,"#,
@@ -1129,7 +1129,7 @@ mod tests {
         let request = Request {
             method,
             path,
-            body: b"speed 70",
+            body: b"speed 40",
             authorization: header.map(Authorization),
         };
         let response = handle(engine, &request, &mut out);
@@ -1150,7 +1150,7 @@ mod tests {
         let mut engine = engine();
         let (status, body) = call_with(&mut engine, Method::Post, "/api/cmd", None);
         assert_eq!(status, 200);
-        assert!(body.contains(r#""speed":70"#));
+        assert!(body.contains(r#""speed":40"#));
     }
 
     #[test]
@@ -1158,7 +1158,7 @@ mod tests {
         let mut engine = engine_with_token();
         let answer = call_with(&mut engine, Method::Post, "/api/cmd", None);
         assert_eq!(answer, (401, String::from(r#"{"error":"Unauthorized"}"#)));
-        assert_eq!(engine.status().speed, 25);
+        assert_eq!(engine.status().speed, 70);
     }
 
     #[test]
@@ -1173,7 +1173,7 @@ mod tests {
             call_with(&mut engine, Method::Delete, "/api/map", header).0,
             401
         );
-        assert_eq!(engine.status().speed, 25);
+        assert_eq!(engine.status().speed, 70);
     }
 
     #[test]
@@ -1182,7 +1182,7 @@ mod tests {
         let header = Some("Bearer s3cret-token-1");
         let (status, body) = call_with(&mut engine, Method::Post, "/api/cmd", header);
         assert_eq!(status, 200);
-        assert!(body.contains(r#""speed":70"#));
+        assert!(body.contains(r#""speed":40"#));
     }
 
     #[test]

@@ -666,7 +666,7 @@ mod tests {
             std::format!(
                 concat!(
                     r#"{{"t":"status","seq":0,"result":"ok","effect":"{}","brightness":100,"#,
-                    r#""speed":25,"scale_mm":1000,"seed":0,"palette":"custom","#,
+                    r#""speed":70,"scale_mm":1000,"seed":0,"palette":"custom","#,
                     r#""color_a":"ffffff","color_b":"000000","on":true,"uptime_s":1,"fw":"abc1234"}}"#
                 ),
                 crate::effect::EFFECTS[0].name

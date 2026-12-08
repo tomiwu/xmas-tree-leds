@@ -38,6 +38,7 @@ pub mod remote_state;
 pub mod scan;
 pub mod schedule;
 pub mod snake;
+pub mod speed;
 pub mod spiral;
 pub mod stack;
 pub mod storage;
