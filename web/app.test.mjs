@@ -16,7 +16,7 @@ const page = {
 };
 vm.createContext(page);
 vm.runInContext(readFileSync(new URL("./app.js", import.meta.url), "utf8"), page);
-const { crc32, mapToJson, jsonToMap, fetchMap, scoreText, scanLine, gameLine, holdAction } = page;
+const { crc32, mapToJson, jsonToMap, fetchMap, scoreText, scanLine, gameLine, holdAction, sendPaddle } = page;
 
 /** The record that `encode_positions` of `tree-core` gives for these positions. Same bytes as in `map.rs`. */
 const RECORD_HEX = "d00102000100feff03002c0170fef401f98cd6ec";
@@ -126,6 +126,25 @@ test("a press holds the paddle and the other events release it", () => {
   }
   assert.equal(holdAction("pointerdown", undefined), null);
   assert.equal(holdAction("pointermove", "left"), null);
+});
+
+test("a release goes to the tree only after the hold is done", async () => {
+  const sent = [];
+  const replies = [];
+  page.fetch = (url, init) => {
+    sent.push(init.body);
+    return new Promise((resolve) => replies.push(resolve));
+  };
+  const reply = { ok: true, json: async () => ({ game: "playing", play: "breakout", score: 0, lives: 3 }) };
+  sendPaddle("left");
+  sendPaddle("release");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(sent, ["game breakout left"]);
+  replies[0](reply);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(sent, ["game breakout left", "game breakout release"]);
+  replies[1](reply);
+  page.fetch = () => stub;
 });
 
 test("the scan button starts a scan, or stops a scan that runs", () => {

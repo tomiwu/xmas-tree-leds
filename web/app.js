@@ -210,21 +210,27 @@ function onSnakePad(event) {
 }
 
 let held = false;
+/** The paddle commands go one after the other. A release must not arrive before its hold. */
+let paddleQueue = Promise.resolve();
+
+/** Send one paddle command after the previous paddle command is done. */
+function sendPaddle(action) {
+  held = action !== "release";
+  paddleQueue = paddleQueue.then(() => command(gameLine("breakout", action)));
+}
 
 /** Send the hold of a Breakout button, or the release of it. */
 function onHold(event) {
   const action = holdAction(event.type, event.currentTarget.dataset.dir);
   if (action) {
-    held = action !== "release";
-    command(gameLine("breakout", action));
+    sendPaddle(action);
   }
 }
 
 /** The page loses the focus. Release the paddle when a button is held. */
 function onBlur() {
   if (held) {
-    held = false;
-    command(gameLine("breakout", holdAction("blur")));
+    sendPaddle(holdAction("blur"));
   }
 }
 
