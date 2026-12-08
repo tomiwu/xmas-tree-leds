@@ -300,7 +300,7 @@ fn write_state(
         concat!(
             r#"{{"on":{},"effect":"{}","brightness":{},"speed":{},"#,
             r#""color_a":"{}","color_b":"{}","scanning":{},"game":"{}","score":{},"#,
-            r#""schedule":"{}","effects":["#
+            r#""schedule":"{}","walls":"{}","effects":["#
         ),
         status.on,
         status.effect,
@@ -312,6 +312,7 @@ fn write_state(
         status.game,
         status.score,
         status.schedule,
+        if status.walls { "on" } else { "off" },
     )?;
     write_effects(w)?;
     write!(
@@ -621,7 +622,7 @@ mod tests {
             concat!(
                 r#"{{"on":true,"effect":"{}","brightness":100,"speed":25,"#,
                 r#""color_a":"ffffff","color_b":"000000","scanning":false,"#,
-                r#""game":"off","score":0,"schedule":"none","#,
+                r#""game":"off","score":0,"schedule":"none","walls":"off","#,
                 r#""effects":[{}],"pixels":3,"order":"rgb","data_khz":800,"#,
                 r#""current_ma":2000,"time_ms":0}}"#
             ),
@@ -648,6 +649,22 @@ mod tests {
                 .contains(r#""game":"off""#)
         );
         assert_eq!(post(&mut engine, "game snake jump").0, 400);
+    }
+
+    #[test]
+    fn the_walls_command_keeps_the_game_and_shows_in_the_state() {
+        let mut engine = engine();
+        post(&mut engine, "game snake start");
+        let (status, body) = post(&mut engine, "game snake walls on");
+        assert_eq!(status, 200);
+        assert!(body.contains(r#""game":"playing""#));
+        assert!(body.contains(r#""walls":"on""#));
+        let (status, body) = post(&mut engine, "game snake walls off");
+        assert_eq!(status, 200);
+        assert!(body.contains(r#""game":"playing""#));
+        assert!(body.contains(r#""walls":"off""#));
+        assert_eq!(post(&mut engine, "game snake walls maybe").0, 400);
+        assert_eq!(post(&mut engine, "game snake walls").0, 400);
     }
 
     #[test]

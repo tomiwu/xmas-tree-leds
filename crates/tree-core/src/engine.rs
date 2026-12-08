@@ -54,6 +54,8 @@ pub struct Status {
     /// The phase of the scan. The pixel index is in `ScanPhase::Pixel`.
     pub scan: ScanPhase,
     pub game: GamePhase,
+    /// The Snake walls setting.
+    pub walls: bool,
     /// The score of the Snake game. It is 0 when no game runs.
     pub score: u16,
     /// The daily schedule. It says when the tree has no time source.
@@ -90,7 +92,7 @@ impl fmt::Display for Status {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "power={} effect={} brightness={} speed={} a={} b={} auto={} scan={} game={} score={} schedule={}",
+            "power={} effect={} brightness={} speed={} a={} b={} auto={} scan={} game={} score={} schedule={} walls={}",
             on_off(self.on),
             self.effect,
             self.brightness,
@@ -102,6 +104,7 @@ impl fmt::Display for Status {
             self.game,
             self.score,
             self.schedule,
+            on_off(self.walls),
         )
     }
 }
@@ -125,6 +128,7 @@ fn keeps_game(command: Command) -> bool {
             | Command::GameStart
             | Command::GameTurn(_)
             | Command::GameStop
+            | Command::SnakeWalls(_)
     )
 }
 
@@ -313,6 +317,7 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
             auto: self.playlist.seconds(),
             scan: self.scan.phase(),
             game: self.game.phase(),
+            walls: self.config.snake_walls,
             score: self.game.score(),
             schedule: ScheduleStatus::new(self.schedule, self.time_known),
         }
@@ -418,7 +423,7 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
     /// is the number of milliseconds since the boot. The soft start uses it.
     pub fn tick(&mut self, now_ms: u64) {
         self.now_ms = now_ms;
-        self.game.tick(now_ms);
+        self.game.tick(now_ms, self.config.snake_walls);
         if self.playlist.poll(now_ms) {
             self.effect = next_effect(self.effect);
         }
@@ -623,7 +628,7 @@ mod tests {
         };
         assert_eq!(
             std::format!("{status}"),
-            "power=on effect=breathe brightness=70 speed=40 a=ffffff b=00ff10 auto=off scan=lead_off game=off score=0 schedule=none"
+            "power=on effect=breathe brightness=70 speed=40 a=ffffff b=00ff10 auto=off scan=lead_off game=off score=0 schedule=none walls=off"
         );
         assert!(engine.status().scanning);
         engine.execute_line("scan stop").unwrap();
@@ -977,7 +982,8 @@ mod tests {
         assert_eq!(game_status(&engine), GamePhase::Playing);
         assert!(last_frame(&engine).iter().any(|p| p.g > 0 && p.r == 0));
         assert!(
-            std::format!("{}", engine.status()).ends_with("game=playing score=0 schedule=none")
+            std::format!("{}", engine.status())
+                .ends_with("game=playing score=0 schedule=none walls=off")
         );
     }
 
@@ -1048,6 +1054,35 @@ mod tests {
         };
         let flat = std::vec![PixelPos::new(1, 2, 3); 500];
         assert_eq!(frame_for(&default_positions(500)), frame_for(&flat));
+    }
+
+    #[test]
+    fn the_walls_command_keeps_the_game_and_shows_in_the_status() {
+        let mut engine = spiral_engine();
+        assert!(!engine.status().walls);
+        engine.execute_line("game snake start").unwrap();
+        engine.execute_line("game snake walls on").unwrap();
+        assert!(engine.status().walls);
+        assert_eq!(game_status(&engine), GamePhase::Playing);
+        assert!(std::format!("{}", engine.status()).ends_with("walls=on"));
+        engine.execute_line("game snake walls off").unwrap();
+        assert!(!engine.status().walls);
+        assert_eq!(game_status(&engine), GamePhase::Playing);
+    }
+
+    #[test]
+    fn walls_on_end_the_game_at_the_side_edge_and_walls_off_wrap() {
+        for (walls, phase) in [("on", GamePhase::Over), ("off", GamePhase::Playing)] {
+            let mut engine = spiral_engine();
+            engine.execute_line("game snake start").unwrap();
+            engine
+                .execute_line(&std::format!("game snake walls {walls}"))
+                .unwrap();
+            for step in 1..=30 {
+                engine.tick(T0 + step * 1000);
+            }
+            assert_eq!(game_status(&engine), phase, "walls {walls}");
+        }
     }
 
     #[test]

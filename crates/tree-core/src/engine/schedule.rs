@@ -131,7 +131,7 @@ mod tests {
         let shown = status(&mut engine);
         assert!(shown.on);
         assert_eq!(std::format!("{}", shown.schedule), "18:00-23:00/no-time");
-        assert!(std::format!("{shown}").ends_with("schedule=18:00-23:00/no-time"));
+        assert!(std::format!("{shown}").ends_with("schedule=18:00-23:00/no-time walls=off"));
         clock.set(at(12, 0));
         engine.apply_wall_clock(&clock);
         assert!(!status(&mut engine).on);

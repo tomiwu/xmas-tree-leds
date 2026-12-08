@@ -38,11 +38,29 @@ impl Dir {
 }
 
 /// Return the column after one step. The columns wrap around the tree.
-fn next_col(col: usize, dir: Dir) -> usize {
+fn wrap_col(col: usize, dir: Dir) -> usize {
     match dir {
         Dir::Left => (col + COLS - 1) % COLS,
         Dir::Right => (col + 1) % COLS,
         _ => col,
+    }
+}
+
+/// Return the column after one step. The first and the last column are walls.
+fn wall_col(col: usize, dir: Dir) -> Option<usize> {
+    match dir {
+        Dir::Left => col.checked_sub(1),
+        Dir::Right => Some(col + 1).filter(|c| *c < COLS),
+        _ => Some(col),
+    }
+}
+
+/// Return the column after one step. With `walls` the columns do not wrap.
+fn next_col(col: usize, dir: Dir, walls: bool) -> Option<usize> {
+    if walls {
+        wall_col(col, dir)
+    } else {
+        Some(wrap_col(col, dir))
     }
 }
 
@@ -56,10 +74,11 @@ fn next_row(row: usize, dir: Dir) -> Option<usize> {
 }
 
 /// Return the cell next to `cell` in the direction `dir`. A wall gives `None`.
-fn neighbour(cell: u8, dir: Dir) -> Option<u8> {
+/// The top and the bottom are always walls. The side walls need `walls`.
+fn neighbour(cell: u8, dir: Dir, walls: bool) -> Option<u8> {
     let (col, row) = (usize::from(cell) % COLS, usize::from(cell) / COLS);
     let row = next_row(row, dir)?;
-    Some((row * COLS + next_col(col, dir)) as u8)
+    Some((row * COLS + next_col(col, dir, walls)?) as u8)
 }
 
 /// One step of the xorshift random number generator.
@@ -123,12 +142,13 @@ impl Snake {
     }
 
     /// Move the snake one cell. The snake grows on food. A wall or the body ends the game.
-    pub fn step(&mut self) {
+    /// With `walls` the left and the right edge are walls. Without it, the columns wrap.
+    pub fn step(&mut self, walls: bool) {
         if self.over {
             return;
         }
         self.dir = self.next;
-        let Some(head) = neighbour(self.head(), self.dir) else {
+        let Some(head) = neighbour(self.head(), self.dir, walls) else {
             self.over = true;
             return;
         };
@@ -241,7 +261,7 @@ mod tests {
     fn the_snake_moves_one_cell() {
         let mut snake = Snake::new(1, ALL_CELLS);
         let head = snake.head();
-        snake.step();
+        snake.step(false);
         assert_eq!(snake.head(), head + 1);
         assert_eq!(snake.len(), START_LEN);
     }
@@ -250,11 +270,11 @@ mod tests {
     fn a_turn_changes_the_direction_at_the_next_step() {
         let mut snake = snake_at(&[cell(5, 3), cell(4, 3)], Dir::Right, 0);
         snake.turn(Dir::Up);
-        snake.step();
+        snake.step(false);
         assert_eq!(snake.head(), cell(5, 4));
         snake.turn(Dir::Down);
         snake.turn(Dir::Left);
-        snake.step();
+        snake.step(false);
         assert_eq!(snake.head(), cell(4, 4));
     }
 
@@ -262,7 +282,7 @@ mod tests {
     fn a_turn_back_is_ignored() {
         let mut snake = snake_at(&[cell(5, 3), cell(4, 3)], Dir::Right, 0);
         snake.turn(Dir::Left);
-        snake.step();
+        snake.step(false);
         assert_eq!(snake.head(), cell(6, 3));
         assert!(!snake.is_over());
     }
@@ -270,29 +290,55 @@ mod tests {
     #[test]
     fn the_columns_wrap_around_the_tree() {
         let mut right = snake_at(&[cell(COLS - 1, 2)], Dir::Right, 0);
-        right.step();
+        right.step(false);
         assert_eq!(right.head(), cell(0, 2));
         let mut left = snake_at(&[cell(0, 2)], Dir::Left, 1);
-        left.step();
+        left.step(false);
         assert_eq!(left.head(), cell(COLS - 1, 2));
         assert!(!right.is_over() && !left.is_over());
     }
 
     #[test]
-    fn the_top_and_the_bottom_are_walls() {
-        let mut up = snake_at(&[cell(3, ROWS - 1)], Dir::Up, 0);
-        up.step();
-        assert!(up.is_over());
-        let mut down = snake_at(&[cell(3, 0)], Dir::Down, 1);
-        down.step();
-        assert!(down.is_over());
-        assert_eq!(down.head(), cell(3, 0));
+    fn with_walls_the_side_edges_end_the_game() {
+        let mut right = snake_at(&[cell(COLS - 1, 2)], Dir::Right, 0);
+        right.step(true);
+        assert!(right.is_over());
+        assert_eq!(right.head(), cell(COLS - 1, 2));
+        let mut left = snake_at(&[cell(0, 2)], Dir::Left, 1);
+        left.step(true);
+        assert!(left.is_over());
+        assert_eq!(left.head(), cell(0, 2));
+    }
+
+    #[test]
+    fn with_walls_the_snake_moves_inside_the_grid() {
+        let mut right = snake_at(&[cell(COLS - 2, 2)], Dir::Right, 0);
+        right.step(true);
+        assert_eq!(right.head(), cell(COLS - 1, 2));
+        let mut left = snake_at(&[cell(1, 2)], Dir::Left, 0);
+        left.step(true);
+        assert_eq!(left.head(), cell(0, 2));
+        assert!(!right.is_over() && !left.is_over());
+    }
+
+    #[test]
+    fn the_top_and_the_bottom_are_walls_in_both_modes() {
+        for walls in [false, true] {
+            let mut up = snake_at(&[cell(3, ROWS - 1)], Dir::Up, 0);
+            up.step(walls);
+            assert!(up.is_over());
+            assert_eq!(up.head(), cell(3, ROWS - 1));
+            let mut down = snake_at(&[cell(3, 0)], Dir::Down, 1);
+            down.step(walls);
+            assert!(down.is_over());
+            assert_eq!(down.head(), cell(3, 0));
+        }
     }
 
     #[test]
     fn the_snake_grows_on_food_and_the_score_rises() {
         let mut snake = snake_at(&[cell(5, 3), cell(4, 3)], Dir::Right, cell(6, 3));
-        snake.step();
+        snake.step(false);
         assert_eq!((snake.len(), snake.score()), (3, 1));
         assert_eq!(snake.head(), cell(6, 3));
         assert!(snake.body().all(|c| c != snake.food()));
@@ -303,7 +349,7 @@ mod tests {
         let ring = [cell(5, 3), cell(5, 2), cell(4, 2), cell(4, 3), cell(4, 4)];
         let mut snake = snake_at(&ring, Dir::Up, 0);
         snake.turn(Dir::Left);
-        snake.step();
+        snake.step(false);
         assert!(snake.is_over());
     }
 
@@ -312,19 +358,26 @@ mod tests {
         let ring = [cell(5, 3), cell(5, 2), cell(4, 2), cell(4, 3)];
         let mut snake = snake_at(&ring, Dir::Up, 0);
         snake.turn(Dir::Left);
-        snake.step();
+        snake.step(false);
         assert!(!snake.is_over());
         assert_eq!(snake.head(), cell(4, 3));
     }
 
     #[test]
     fn a_game_over_stays_over() {
-        let mut snake = snake_at(&[cell(3, 0)], Dir::Down, 1);
-        snake.step();
-        let body: std::vec::Vec<u8> = snake.body().collect();
-        snake.step();
-        assert!(snake.is_over());
-        assert_eq!(snake.body().collect::<std::vec::Vec<u8>>(), body);
+        let cases = [
+            (cell(3, 0), Dir::Down, false),
+            (cell(3, 0), Dir::Down, true),
+            (cell(COLS - 1, 2), Dir::Right, true),
+        ];
+        for (start, dir, walls) in cases {
+            let mut snake = snake_at(&[start], dir, 1);
+            snake.step(walls);
+            let body: std::vec::Vec<u8> = snake.body().collect();
+            snake.step(walls);
+            assert!(snake.is_over());
+            assert_eq!(snake.body().collect::<std::vec::Vec<u8>>(), body);
+        }
     }
 
     #[test]
@@ -373,10 +426,12 @@ mod tests {
 
     #[test]
     fn neighbours_follow_the_directions() {
-        assert_eq!(neighbour(cell(2, 2), Dir::Left), Some(cell(1, 2)));
-        assert_eq!(neighbour(cell(2, 2), Dir::Right), Some(cell(3, 2)));
-        assert_eq!(neighbour(cell(2, 2), Dir::Up), Some(cell(2, 3)));
-        assert_eq!(neighbour(cell(2, 2), Dir::Down), Some(cell(2, 1)));
+        for walls in [false, true] {
+            assert_eq!(neighbour(cell(2, 2), Dir::Left, walls), Some(cell(1, 2)));
+            assert_eq!(neighbour(cell(2, 2), Dir::Right, walls), Some(cell(3, 2)));
+            assert_eq!(neighbour(cell(2, 2), Dir::Up, walls), Some(cell(2, 3)));
+            assert_eq!(neighbour(cell(2, 2), Dir::Down, walls), Some(cell(2, 1)));
+        }
     }
 
     #[test]

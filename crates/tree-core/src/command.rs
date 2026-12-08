@@ -61,6 +61,8 @@ pub enum Command {
     GameTurn(Dir),
     /// End the game. The tree shows the effect again.
     GameStop,
+    /// Turn the Snake walls on or off. The setting applies at the next move.
+    SnakeWalls(bool),
 }
 
 /// An error from the parser.
@@ -94,7 +96,7 @@ pub enum ParseError {
     UnknownSwitch,
     /// The word after `game` is not `snake`.
     UnknownGame,
-    /// The word after `game snake` is not `start`, `stop`, `left`, `right`, `up` or `down`.
+    /// The word after `game snake` is not `start`, `stop`, `walls`, `left`, `right`, `up` or `down`.
     UnknownGameAction,
     /// The word after `schedule` is not `on` or `clear`, or the word after the first time is not `off`.
     UnknownScheduleAction,
@@ -246,9 +248,14 @@ fn parse_data(word: &str) -> Result<Command, ParseError> {
 }
 
 fn parse_switch(word: &str) -> Result<Command, ParseError> {
+    parse_flag(word).map(Command::Captive)
+}
+
+/// Parse the word `on` or `off`.
+fn parse_flag(word: &str) -> Result<bool, ParseError> {
     match word {
-        "on" => Ok(Command::Captive(true)),
-        "off" => Ok(Command::Captive(false)),
+        "on" => Ok(true),
+        "off" => Ok(false),
         _ => Err(ParseError::UnknownSwitch),
     }
 }
@@ -290,11 +297,12 @@ fn parse_game(words: &mut Words) -> Result<Command, ParseError> {
     if next_word(words)? != "snake" {
         return Err(ParseError::UnknownGame);
     }
-    parse_game_action(next_word(words)?)
+    parse_game_action(next_word(words)?, words)
 }
 
-fn parse_game_action(word: &str) -> Result<Command, ParseError> {
+fn parse_game_action(word: &str, words: &mut Words) -> Result<Command, ParseError> {
     match word {
+        "walls" => parse_flag(next_word(words)?).map(Command::SnakeWalls),
         "start" => Ok(Command::GameStart),
         "stop" => Ok(Command::GameStop),
         _ => Dir::from_name(word)
@@ -402,6 +410,15 @@ mod tests {
     }
 
     #[test]
+    fn snake_walls_commands() {
+        assert_eq!(parse("game snake walls on"), Ok(Command::SnakeWalls(true)));
+        assert_eq!(
+            parse("game snake walls off"),
+            Ok(Command::SnakeWalls(false))
+        );
+    }
+
+    #[test]
     fn game_commands() {
         assert_eq!(parse("game snake start"), Ok(Command::GameStart));
         assert_eq!(parse("game snake stop"), Ok(Command::GameStop));
@@ -486,6 +503,9 @@ mod tests {
             ("game chess start", ParseError::UnknownGame),
             ("game snake jump", ParseError::UnknownGameAction),
             ("game snake left now", ParseError::ExtraArgument),
+            ("game snake walls", ParseError::MissingArgument),
+            ("game snake walls maybe", ParseError::UnknownSwitch),
+            ("game snake walls on now", ParseError::ExtraArgument),
             ("brightness x", ParseError::BadNumber),
             ("brightness -1", ParseError::BadNumber),
             ("speed 99999999999", ParseError::OutOfRange),

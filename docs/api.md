@@ -68,7 +68,11 @@ Rules:
 
 The tree can play Snake. `POST /api/cmd` takes these commands: `game snake start`, `game snake left`, `game snake right`, `game snake up`, `game snake down` and `game snake stop`.
 
-- The grid has 22 columns around the trunk and 10 rows in height. The columns wrap around the tree. The top and the bottom are walls.
+- The grid has 22 columns around the trunk and 10 rows in height. The top and the bottom are always walls. A move from the tip to the base does not exist.
+- The command `game snake walls on` or `game snake walls off` sets the walls. The tree saves the setting in flash. The default is off.
+- With walls off, the columns wrap around the tree. A snake that leaves column 0 to the left appears in the last column. The reverse also works.
+- With walls on, a move that leaves the grid in any direction ends the game.
+- The walls command does not end a running game. The new setting applies at the next move. `game snake start` uses the saved setting.
 - The grid models an ideal tree: a cone with 22 vertical runs of lights. The runs are serpentine (up, down, up, and so on). One run is one column. Pixel 0 is at the base of run 0.
 - The grid uses only the pixel count. It does not use the camera map or the computed spiral.
 - Each pixel lights with its cell. With 220 pixels or more, each cell has pixels.
@@ -76,7 +80,7 @@ The tree can play Snake. `POST /api/cmd` takes these commands: `game snake start
 - The snake is green with a white head. The food is orange. After a game over, the snake is red. `game snake start` starts a new game.
 - The snake moves faster when it is longer.
 - The brightness, `on` and `off` do not end the game. Any other command ends it.
-- The state has the fields `game` (`off`, `playing` or `over`) and `score`.
+- The state has the fields `game` (`off`, `playing` or `over`), `score` and `walls` (`on` or `off`). The text of the command `status` has the value after `walls=`.
 
 ## Examples for the bot
 
