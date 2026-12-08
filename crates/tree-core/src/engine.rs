@@ -381,7 +381,9 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
 
     fn apply_game(&mut self, command: Command) {
         match command {
-            Command::GameStart => self.game.start(&self.positions, self.now_ms),
+            Command::GameStart => self
+                .game
+                .start(usize::from(self.config.pixel_count), self.now_ms),
             Command::GameTurn(dir) => self.game.turn(dir),
             Command::GameStop => self.game.stop(),
             _ => {}

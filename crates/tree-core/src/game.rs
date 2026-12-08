@@ -4,7 +4,7 @@
 use core::fmt;
 
 use crate::color::Rgb;
-use crate::frame::{Frame, PixelPos};
+use crate::frame::Frame;
 use crate::grid::Grid;
 use crate::snake::{Dir, Snake};
 
@@ -59,9 +59,9 @@ pub struct Game {
 }
 
 impl Game {
-    /// Start a new game at `now_ms`. The grid uses `positions`. A game that runs restarts.
-    pub fn start(&mut self, positions: &[PixelPos], now_ms: u64) {
-        self.grid = Grid::new(positions);
+    /// Start a new game at `now_ms`. The grid uses the pixel count. A game that runs restarts.
+    pub fn start(&mut self, pixel_count: usize, now_ms: u64) {
+        self.grid = Grid::from_pixel_count(pixel_count);
         self.snake = Snake::new(now_ms as u32, self.grid.lit_cells());
         self.phase = GamePhase::Playing;
         self.last_ms = now_ms;
@@ -131,22 +131,12 @@ impl Game {
 mod tests {
     use super::*;
     use crate::grid::COLS;
-    use crate::spiral::{SpiralParams, spiral_positions};
 
-    fn positions() -> std::vec::Vec<PixelPos> {
-        let params = SpiralParams {
-            count: 300,
-            height: 2000.0,
-            base_diameter: 1200.0,
-            top_diameter: 0.0,
-            turn_spacing: 250.0,
-        };
-        spiral_positions(&params).unwrap().to_vec()
-    }
+    const PIXELS: usize = 300;
 
     fn started() -> Game {
         let mut game = Game::default();
-        game.start(&positions(), 1000);
+        game.start(PIXELS, 1000);
         game
     }
 
@@ -194,7 +184,7 @@ mod tests {
         let head = game.snake.head();
         game.tick(1_000_000);
         assert_eq!(game.snake.head(), head);
-        game.start(&positions(), 2_000_000);
+        game.start(PIXELS, 2_000_000);
         assert_eq!(game.phase(), GamePhase::Playing);
         assert_eq!(game.score(), 0);
     }
@@ -205,7 +195,7 @@ mod tests {
         game.stop();
         game.turn(Dir::Up);
         assert_eq!(game.snake.next, Dir::Right);
-        game.start(&positions(), 0);
+        game.start(PIXELS, 0);
         game.turn(Dir::Up);
         assert_eq!(game.snake.next, Dir::Up);
     }
@@ -234,10 +224,9 @@ mod tests {
 
     #[test]
     fn the_food_is_visible_on_a_small_tree() {
-        let positions = crate::map::default_positions(60);
         for now in 0..30 {
             let mut game = Game::default();
-            game.start(&positions, now);
+            game.start(60, now);
             let mut frame = Frame::new(60).unwrap();
             game.draw(&mut frame);
             assert!(frame.pixels().contains(&FOOD), "start at {now}");
