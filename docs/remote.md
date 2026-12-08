@@ -87,7 +87,7 @@ Other commands give the result `not_allowed`. The app checks the list before it 
 
 - When the relay or the internet is not available, the tree keeps the last effect and the last settings.
 - The phone page on the LAN works.
-- The phone page on the hotspot `Choinka` works. On the hotspot the remote task does nothing. The page shows `Remote: offline`.
+- The phone page on the hotspot `Choinka` works. On the hotspot the remote task does nothing. When the URL and the key are set, the page shows `Remote: offline`.
 - The board connects again by itself. The wait grows from 2 s up to 300 s.
 
 ## 8. Problems
@@ -97,7 +97,7 @@ Other commands give the result `not_allowed`. The app checks the list before it 
 | `Remote: off` | The URL or the key is not set. | Set both in Settings, Remote. |
 | `Remote: offline` | No internet, a wrong URL, or a TLS error. | Check the Wi-Fi and the URL. Check that the Kody app is deployed. |
 | `bad_mac` | The key in Kody and the key on the board are different. | Set the same key in both places. |
-| `replay` | The counter of the command is not larger than the last accepted counter. | Call `setEffect` again. The app raises the counter by itself. |
+| `replay` | The counter of the command is not larger than the last accepted counter. | Wait 10 s. The app raises the counter and sends the active version again by itself. Then call `status`. If the result is still `replay`, call `setEffect` again. |
 | `not_allowed` | The command is not on the allow list. | Use a command from section 6. |
 
 The `status` call shows the `result` of the last command.
