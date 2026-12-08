@@ -18,6 +18,8 @@
 //!    cone gets depth 0.
 //! 4. Walk the wire in index order. The side of the depth changes each time
 //!    the wire touches the silhouette. The first point is on the camera side.
+//!    A touch counts only on the other edge from the last touch, because a
+//!    spiral goes from one edge to the other edge between two touches.
 //!
 //! The view axes use the same convention as `combine.rs`. The camera is at the
 //! direction `(cos, sin)`. The image right side is `(-sin, cos)`.
@@ -70,27 +72,41 @@ impl Cone {
     }
 }
 
-/// The distance of a point from the axis in the image and the radius at its height.
+/// The lateral value of a point (its sign gives the edge) and the radius at its height.
 type Reach = (f32, f32);
 
 /// Is the point at `i` the farthest from the axis in its window of known points?
 /// The earlier points must be strictly nearer. This gives one peak for equal values.
 fn is_peak(reach: &[Reach], i: usize) -> bool {
     let (lo, hi) = (i.saturating_sub(WINDOW), (i + WINDOW + 1).min(reach.len()));
-    let a = reach[i].0;
-    reach[lo..i].iter().all(|p| p.0 < a) && reach[i + 1..hi].iter().all(|p| p.0 <= a)
+    let a = reach[i].0.abs();
+    reach[lo..i].iter().all(|p| p.0.abs() < a) && reach[i + 1..hi].iter().all(|p| p.0.abs() <= a)
 }
 
 fn is_touch(reach: &[Reach], i: usize) -> bool {
-    let (a, r) = reach[i];
-    i > 0 && a >= NEAR * r && is_peak(reach, i)
+    let (x, r) = reach[i];
+    i > 0 && x.abs() >= NEAR * r && is_peak(reach, i)
 }
 
 /// Mark the points where the wire touches the silhouette. A touch is a peak of
 /// the lateral distance from the axis, near the radius of the cone. The wire
 /// turns back there. The first point is never a touch, because the wire did not come from a side.
+///
+/// A touch on the same edge as the last touch does not count. Noise near an
+/// edge can give a second peak there. After a missed touch, this rule also
+/// skips the next touch, so the side is correct again after one half turn.
 fn touches(reach: &[Reach]) -> Vec<bool> {
-    (0..reach.len()).map(|i| is_touch(reach, i)).collect()
+    let mut last_edge = 0.0;
+    (0..reach.len())
+        .map(|i| {
+            let edge = reach[i].0.signum();
+            let touch = edge != last_edge && is_touch(reach, i);
+            if touch {
+                last_edge = edge;
+            }
+            touch
+        })
+        .collect()
 }
 
 /// The side of each point: +1 or -1. The first point is on the camera side.
@@ -192,10 +208,7 @@ fn to_world(view: &View, p: &Flat, depth: f32) -> Vec3 {
 fn lift(view: &View, flats: &[Option<Flat>], cone: &Cone) -> Vec<Option<Vec3>> {
     let known: Vec<Flat> = flats.iter().flatten().copied().collect();
     let depths: Vec<f32> = known.iter().map(|p| cone.depth(p)).collect();
-    let reach: Vec<Reach> = known
-        .iter()
-        .map(|p| (p.x.abs(), cone.radius(p.z)))
-        .collect();
+    let reach: Vec<Reach> = known.iter().map(|p| (p.x, cone.radius(p.z))).collect();
     let sides = sides(&touches(&reach));
     let mut k = 0;
     flats
@@ -279,7 +292,7 @@ mod tests {
     #[test]
     fn a_touch_is_a_peak_of_the_distance_near_the_radius() {
         let values = [
-            10.0, 40.0, 90.0, 99.0, 95.0, 60.0, 30.0, 20.0, 50.0, 100.0, 98.0,
+            10.0, 40.0, 90.0, 99.0, 95.0, 60.0, 30.0, -20.0, -50.0, -100.0, -98.0,
         ];
         assert_eq!(marked(&touches(&reach(&values))), [3, 9]);
     }
@@ -297,6 +310,19 @@ mod tests {
         let start = [99.0, 50.0, 40.0, 30.0];
         assert!(marked(&touches(&reach(&start))).is_empty());
         assert!(touches(&[]).is_empty());
+    }
+
+    #[test]
+    fn a_second_touch_on_the_same_edge_does_not_count() {
+        let values = [
+            10.0, 90.0, 99.0, 90.0, 80.0, 75.0, 80.0, 85.0, 90.0, 95.0, 90.0, 50.0, 10.0, -10.0,
+            -40.0, -60.0, -97.0, -60.0, -10.0,
+        ];
+        let peaks: Vec<usize> = (0..values.len())
+            .filter(|i| is_touch(&reach(&values), *i))
+            .collect();
+        assert_eq!(peaks, [2, 9, 16]);
+        assert_eq!(marked(&touches(&reach(&values))), [2, 16]);
     }
 
     #[test]

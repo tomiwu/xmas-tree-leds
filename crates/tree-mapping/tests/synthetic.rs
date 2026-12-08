@@ -34,8 +34,12 @@ impl Rng {
 }
 
 fn truth() -> Vec<PixelPos> {
+    spiral(500)
+}
+
+fn spiral(count: usize) -> Vec<PixelPos> {
     let params = SpiralParams {
-        count: 500,
+        count,
         height: HEIGHT,
         base_diameter: 1400.0,
         top_diameter: 200.0,
@@ -271,17 +275,34 @@ fn one_view_of_a_spiral_gets_the_height_and_the_lateral_value() {
     }
 }
 
+/// Count the pixels on the wrong side of the depth (the camera side is +X).
+fn wrong_side(truth: &[PixelPos], got: &[PixelPos]) -> usize {
+    truth
+        .iter()
+        .zip(got)
+        .filter(|(t, g)| t.x.abs() > 300 && (t.x > 0) != (g.x > 0))
+        .count()
+}
+
 #[test]
 fn one_view_of_a_spiral_keeps_the_side_of_the_depth() {
     let truth = truth();
     for seed in 1..=5 {
         let mapping = one_view(&truth, seed);
-        let wrong = truth
-            .iter()
-            .zip(&mapping.positions)
-            .filter(|(t, g)| t.x.abs() > 300 && (t.x > 0) != (g.x > 0))
-            .count();
+        let wrong = wrong_side(&truth, &mapping.positions);
         assert!(wrong <= 2, "seed {seed}: {wrong} pixels on the wrong side");
+    }
+}
+
+/// A dense spiral has many pixels near each edge. Noise there gives a second
+/// peak on the same edge. This peak must not change the side.
+#[test]
+fn one_view_of_a_dense_spiral_keeps_the_side_of_the_depth() {
+    let truth = spiral(1000);
+    for seed in 1..=5 {
+        let mapping = one_view(&truth, seed);
+        let wrong = wrong_side(&truth, &mapping.positions);
+        assert!(wrong <= 4, "seed {seed}: {wrong} pixels on the wrong side");
     }
 }
 

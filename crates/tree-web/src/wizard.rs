@@ -8,9 +8,9 @@ use tree_core::{encode_positions, positions_len};
 use tree_mapping::{Blob, MAX_VIEWS, MapError, Mapping, Scene, View, map_views};
 use wasm_bindgen::prelude::*;
 
-/// The camera angle of each view in degrees.
 /// The wizard needs 2 views at least. The one-view cone map is for the command line.
 const MIN_WIZARD_VIEWS: usize = 2;
+/// The camera angle of each view in degrees.
 const ANGLES: [f32; MAX_VIEWS] = [0.0, 90.0, 180.0, 270.0];
 const HEIGHT_MM: (f32, f32) = (300.0, 10_000.0);
 const DISTANCE_MM: (f32, f32) = (1_000.0, 30_000.0);
