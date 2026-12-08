@@ -90,6 +90,69 @@ pub fn reset_ticks() -> u16 {
     (RESET_US * TICKS_PER_US) as u16
 }
 
+/// The bit of the second level in an RMT word. Bits 16 to 30 hold its duration.
+const LEVEL1_SHIFT: u32 = 31;
+
+/// The bit of the first level in an RMT word. Bits 0 to 14 hold its duration.
+const LEVEL0_SHIFT: u32 = 15;
+
+/// The shift of the second duration in an RMT word.
+const DURATION1_SHIFT: u32 = 16;
+
+/// Return one RMT word (`rmt_item32_t` of the legacy driver). The line has
+/// level `high0` for `ticks0`, then level `high1` for `ticks1`. A tick count
+/// above `MAX_PULSE_TICKS` is cut to 15 bits.
+pub fn rmt_word(high0: bool, ticks0: u16, high1: bool, ticks1: u16) -> u32 {
+    let d0 = u32::from(ticks0 & MAX_PULSE_TICKS);
+    let d1 = u32::from(ticks1 & MAX_PULSE_TICKS);
+    d0 | (u32::from(high0) << LEVEL0_SHIFT)
+        | (d1 << DURATION1_SHIFT)
+        | (u32::from(high1) << LEVEL1_SHIFT)
+}
+
+/// Return the RMT word of one data bit: high first, then low.
+pub fn bit_word(speed: DataSpeed, bit: bool) -> u32 {
+    let (high, low) = encode_bit(speed, bit);
+    rmt_word(true, high, false, low)
+}
+
+/// Return the RMT word of the reset gap. The line is low for two gaps.
+pub fn reset_word() -> u32 {
+    let gap = reset_ticks();
+    rmt_word(false, gap, false, gap)
+}
+
+/// Return the number of RMT words for a frame of `bytes` wire bytes: one
+/// word for each bit and one reset word.
+pub fn frame_words_len(bytes: usize) -> usize {
+    bytes * 8 + 1
+}
+
+/// Return the RMT words of the wire bytes, most significant bit first. The
+/// last word is the reset gap.
+pub fn frame_words(speed: DataSpeed, bytes: &[u8]) -> impl Iterator<Item = u32> + '_ {
+    let zero = bit_word(speed, false);
+    let one = bit_word(speed, true);
+    bytes
+        .iter()
+        .flat_map(|byte| (0..8).rev().map(move |shift| (byte >> shift) & 1 == 1))
+        .map(move |bit| if bit { one } else { zero })
+        .chain(core::iter::once(reset_word()))
+}
+
+/// Encode a full frame into `out` before the send. Return the number of
+/// words written. When `out` is shorter than `frame_words_len`, the frame is
+/// cut. The firmware sends the words from memory, thus the RMT interrupt
+/// only copies words and does no encoding.
+pub fn encode_frame(speed: DataSpeed, bytes: &[u8], out: &mut [u32]) -> usize {
+    let mut written = 0;
+    for (slot, word) in out.iter_mut().zip(frame_words(speed, bytes)) {
+        *slot = word;
+        written += 1;
+    }
+    written
+}
+
 /// Return the time of one data bit in nanoseconds.
 fn bit_period_ns(speed: DataSpeed) -> u32 {
     let t = times(speed);
@@ -128,6 +191,40 @@ mod tests {
     use crate::config::Config;
     use crate::order::ColorOrder;
     use crate::testing::{FakeSink, FakeStore};
+
+    #[test]
+    fn rmt_word_has_the_legacy_bit_layout() {
+        assert_eq!(rmt_word(true, 5, false, 20), 5 | (1 << 15) | (20 << 16));
+        assert_eq!(rmt_word(false, 1, true, 2), 1 | (2 << 16) | (1 << 31));
+        assert_eq!(rmt_word(false, 0xFFFF, false, 0), 0x7FFF);
+    }
+
+    #[test]
+    fn frame_words_are_msb_first_with_the_reset_last() {
+        let zero = bit_word(DataSpeed::Khz800, false);
+        let one = bit_word(DataSpeed::Khz800, true);
+        let mut out = [0u32; 17];
+        let written = encode_frame(DataSpeed::Khz800, &[0x80, 0x01], &mut out);
+        assert_eq!(written, frame_words_len(2));
+        assert_eq!(out[0], one);
+        assert!(out[1..15].iter().all(|w| *w == zero));
+        assert_eq!(out[15], one);
+        assert_eq!(out[16], reset_word());
+        assert_eq!(reset_word(), rmt_word(false, 6000, false, 6000));
+    }
+
+    #[test]
+    fn a_short_buffer_cuts_the_frame() {
+        let mut out = [0u32; 3];
+        assert_eq!(encode_frame(DataSpeed::Khz400, &[0xFF], &mut out), 3);
+        assert_eq!(out, [bit_word(DataSpeed::Khz400, true); 3]);
+    }
+
+    #[test]
+    fn eight_hundred_pixels_need_19201_words() {
+        assert_eq!(frame_words_len(800 * 3), 19_201);
+        assert_eq!(frame_words(DataSpeed::Khz800, &[0; 2400]).count(), 19_201);
+    }
 
     fn assert_near(ticks: u16, nominal_ns: u32) {
         let ns = u32::from(ticks) * TICK_NS;
