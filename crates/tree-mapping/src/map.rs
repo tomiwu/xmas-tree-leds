@@ -81,6 +81,8 @@ pub struct Report {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Mapping {
     pub positions: Vec<PixelPos>,
+    /// One entry for each pixel. `true` means a measured position. `false` means a gap fill.
+    pub seen_mask: Vec<bool>,
     pub report: Report,
 }
 
@@ -153,6 +155,7 @@ pub fn map_views(scene: &Scene, views: &[View]) -> Result<Mapping, MapError> {
     let seen = points.iter().flatten().count();
     let filled_points = fill_gaps(&points).ok_or(MapError::NothingSeen)?;
     Ok(Mapping {
+        seen_mask: points.iter().map(Option::is_some).collect(),
         report: Report {
             seen,
             filled: points.len() - seen,
@@ -294,6 +297,8 @@ mod tests {
         assert_eq!(mapping.positions.len(), blobs.len());
         assert_eq!(mapping.report.seen, 5);
         assert_eq!(mapping.report.filled, 3);
+        assert_eq!(mapping.seen_mask.iter().filter(|&&s| s).count(), 5);
+        assert_eq!(mapping.seen_mask.len(), blobs.len());
     }
 
     #[test]
