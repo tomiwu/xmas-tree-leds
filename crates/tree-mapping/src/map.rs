@@ -1,14 +1,15 @@
-//! The public entry point: combine 2 to 4 views into pixel positions.
+//! The public entry point: combine 1 to 4 views into pixel positions.
 
 use tree_core::frame::PixelPos;
 use tree_core::vec3::Vec3;
 
 use crate::blob::Blob;
-use crate::combine::combine_views;
+use crate::combine::{combine_views, usable};
+use crate::cone::cone_points;
 use crate::fill::{fill_gaps, mean_wire_error, remove_wrong};
 
 /// The smallest number of views.
-pub const MIN_VIEWS: usize = 2;
+pub const MIN_VIEWS: usize = 1;
 /// The largest number of views.
 pub const MAX_VIEWS: usize = 4;
 
@@ -30,17 +31,19 @@ pub struct Scene {
     pub width: u32,
     /// The height of the image in pixels.
     pub height: u32,
-    /// The height of the tree. In each view, the lowest seen pixel is at Z = 0
-    /// and the highest seen pixel is at this height.
+    /// The visible height of the tree. In each view, the lowest seen pixel is at
+    /// Z = 0 and the highest seen pixel is at this height. The computed spiral
+    /// of `tree-core` uses 3000 mm. This is an assumption until the tree is measured.
     pub tree_height_mm: f32,
-    /// The distance from the camera to the tree axis.
+    /// The distance from the camera to the tree axis. It must be positive.
+    /// The one-view cone does not use it for the scale.
     pub camera_distance_mm: f32,
 }
 
 /// Why the mapping failed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MapError {
-    /// The number of views is not from 2 to 4.
+    /// The number of views is not from 1 to 4.
     ViewCount,
     /// The views have different numbers of pixels, or fewer than 2 pixels.
     PixelCount,
@@ -52,8 +55,17 @@ pub enum MapError {
     NothingSeen,
 }
 
+/// The number of pixels that one view found and missed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ViewReport {
+    /// The number of pixels with a usable blob in this view.
+    pub found: usize,
+    /// The number of pixels without a usable blob in this view.
+    pub missing: usize,
+}
+
 /// How good the result is.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Report {
     /// The number of pixels with a measured position.
     pub seen: usize,
@@ -61,6 +73,8 @@ pub struct Report {
     pub filled: usize,
     /// The mean difference between the wire step and the median wire step, in millimetres.
     pub mean_wire_error_mm: f32,
+    /// The found and missing counts of each view, in the order of the views.
+    pub views: Vec<ViewReport>,
 }
 
 /// The positions of all pixels and the quality report.
@@ -104,15 +118,37 @@ fn to_pixel_pos(p: &Vec3) -> PixelPos {
     PixelPos::new(p.x.round() as i16, p.y.round() as i16, p.z.round() as i16)
 }
 
+fn view_report(scene: &Scene, view: &View) -> ViewReport {
+    let found = view
+        .blobs
+        .iter()
+        .filter(|b| usable(scene, b).is_some())
+        .count();
+    ViewReport {
+        found,
+        missing: view.blobs.len() - found,
+    }
+}
+
+/// Find a point for each pixel. One view uses the cone model. Two to four
+/// views use the view combiner.
+fn raw_points(scene: &Scene, views: &[View]) -> Vec<Option<Vec3>> {
+    match views {
+        [one] => cone_points(scene, one),
+        _ => combine_views(scene, views),
+    }
+}
+
 /// Combine the views into one position for each pixel.
 ///
-/// The origin is the base centre. Z is up. A pixel that no two views see, or
+/// The origin is the base centre. Z is up. One view gives a map from a cone
+/// model with the assumed tree height. A pixel that the views do not see, or
 /// that the wire check removes, gets a position from the gap fill.
 pub fn map_views(scene: &Scene, views: &[View]) -> Result<Mapping, MapError> {
     validate_views(views)?;
     validate_angles(views)?;
     validate_scene(scene)?;
-    let mut points = combine_views(scene, views);
+    let mut points = raw_points(scene, views);
     remove_wrong(&mut points);
     let seen = points.iter().flatten().count();
     let filled_points = fill_gaps(&points).ok_or(MapError::NothingSeen)?;
@@ -121,6 +157,7 @@ pub fn map_views(scene: &Scene, views: &[View]) -> Result<Mapping, MapError> {
             seen,
             filled: points.len() - seen,
             mean_wire_error_mm: mean_wire_error(&filled_points),
+            views: views.iter().map(|v| view_report(scene, v)).collect(),
         },
         positions: filled_points.iter().map(to_pixel_pos).collect(),
     })
@@ -129,6 +166,7 @@ pub fn map_views(scene: &Scene, views: &[View]) -> Result<Mapping, MapError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::blob::MIN_SCORE;
 
     fn scene() -> Scene {
         Scene {
@@ -146,10 +184,7 @@ mod tests {
     #[test]
     fn rejects_a_wrong_number_of_views() {
         let blobs = [None, None];
-        assert_eq!(
-            map_views(&scene(), &[view(0.0, &blobs)]).unwrap_err(),
-            MapError::ViewCount
-        );
+        assert_eq!(map_views(&scene(), &[]).unwrap_err(), MapError::ViewCount);
         let five = [view(0.0, &blobs); 5];
         assert_eq!(map_views(&scene(), &five).unwrap_err(), MapError::ViewCount);
     }
@@ -234,6 +269,81 @@ mod tests {
         assert_eq!(
             map_views(&scene(), &views).unwrap_err(),
             MapError::NothingSeen
+        );
+    }
+
+    fn cone_blobs() -> Vec<Option<Blob>> {
+        let b = |u: f32, v: f32| Some(Blob { u, v, score: 20.0 });
+        vec![
+            None,
+            None,
+            b(50.0, 190.0),
+            b(70.0, 150.0),
+            None,
+            b(30.0, 100.0),
+            b(50.0, 50.0),
+            b(60.0, 10.0),
+        ]
+    }
+
+    #[test]
+    fn one_view_is_allowed() {
+        assert_eq!(MIN_VIEWS, 1);
+        let blobs = cone_blobs();
+        let mapping = map_views(&scene(), &[view(0.0, &blobs)]).unwrap();
+        assert_eq!(mapping.positions.len(), blobs.len());
+        assert_eq!(mapping.report.seen, 5);
+        assert_eq!(mapping.report.filled, 3);
+    }
+
+    #[test]
+    fn one_view_fills_a_missing_prefix_with_the_first_known_point() {
+        let blobs = cone_blobs();
+        let mapping = map_views(&scene(), &[view(0.0, &blobs)]).unwrap();
+        let p = &mapping.positions;
+        assert_eq!(p[0], p[2]);
+        assert_eq!(p[1], p[2]);
+        assert_eq!(p[2].z, 0);
+    }
+
+    #[test]
+    fn one_view_without_blobs_sees_nothing() {
+        let blobs = [None, None];
+        assert_eq!(
+            map_views(&scene(), &[view(0.0, &blobs)]).unwrap_err(),
+            MapError::NothingSeen
+        );
+    }
+
+    #[test]
+    fn the_report_counts_found_and_missing_pixels_of_each_view() {
+        let a = cone_blobs();
+        let mut b = cone_blobs();
+        b[3] = None;
+        b[5] = Some(Blob {
+            u: 30.0,
+            v: 100.0,
+            score: MIN_SCORE - 1.0,
+        });
+        b[6] = Some(Blob {
+            u: 500.0,
+            v: 50.0,
+            score: 20.0,
+        });
+        let views = [view(0.0, &a), view(90.0, &b)];
+        let report = map_views(&scene(), &views).unwrap().report;
+        assert_eq!(
+            report.views,
+            [
+                ViewReport {
+                    found: 5,
+                    missing: 3
+                },
+                ViewReport {
+                    found: 2,
+                    missing: 6
+                }
+            ]
         );
     }
 

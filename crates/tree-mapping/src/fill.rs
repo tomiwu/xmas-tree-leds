@@ -22,7 +22,7 @@ fn known_points(points: &[Option<Vec3>]) -> Vec<Known> {
 }
 
 /// The median of the values. It is 0 for no values.
-fn median(values: &[f32]) -> f32 {
+pub(crate) fn median(values: &[f32]) -> f32 {
     let mut sorted = values.to_vec();
     sorted.sort_by(f32::total_cmp);
     sorted.get(sorted.len() / 2).copied().unwrap_or(0.0)
