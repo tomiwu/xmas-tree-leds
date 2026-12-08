@@ -112,19 +112,29 @@ mod tests {
         assert_eq!(wide[0], narrow[0]);
     }
 
+    /// Return the `sparkle` frame of 100 pixels for this seed. One pixel in 16
+    /// is lit, so 3 pixels are not enough to see a new seed.
+    fn sparkle_frame(seed: u32) -> std::vec::Vec<Rgb> {
+        let positions: std::vec::Vec<PixelPos> =
+            (0..100).map(|i| PixelPos::new(i * 10, 0, i * 20)).collect();
+        let mut engine = Engine::new(FakeSink::default(), FakeStore::default(), &positions);
+        let config = Config {
+            pixel_count: 100,
+            ..Config::default()
+        };
+        engine.set_config(config).unwrap();
+        for line in ["effect sparkle", "color a ffffff", "color b 000000"] {
+            engine.execute_line(line).unwrap();
+        }
+        engine.execute_line(&std::format!("seed {seed}")).unwrap();
+        engine.tick(T0);
+        engine.frame().pixels().to_vec()
+    }
+
     #[test]
     fn a_new_seed_changes_the_frame_of_sparkle() {
-        let lines = ["color a ffffff", "color b 000000", "speed 100"];
-        let seed0 = frame_of(&mut engine(), "sparkle", &lines);
-        let mut seeded = engine();
-        let mut differs = false;
-        for seed in 1..40 {
-            let line = std::format!("seed {seed}");
-            let mut with = lines.to_vec();
-            with.push(&line);
-            differs |= frame_of(&mut seeded, "sparkle", &with) != seed0;
-        }
-        assert!(differs);
+        assert_eq!(sparkle_frame(0), sparkle_frame(0));
+        assert_ne!(sparkle_frame(7), sparkle_frame(0));
     }
 
     #[test]
