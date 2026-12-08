@@ -5,9 +5,11 @@
 //! The page keeps no state. It asks the wizard what to show.
 
 use tree_core::{encode_positions, positions_len};
-use tree_mapping::{Blob, MAX_VIEWS, MIN_VIEWS, MapError, Mapping, Scene, View, map_views};
+use tree_mapping::{Blob, MAX_VIEWS, MapError, Mapping, Scene, View, map_views};
 use wasm_bindgen::prelude::*;
 
+/// The wizard needs 2 views at least. The one-view cone map is for the command line.
+const MIN_WIZARD_VIEWS: usize = 2;
 /// The camera angle of each view in degrees.
 const ANGLES: [f32; MAX_VIEWS] = [0.0, 90.0, 180.0, 270.0];
 const HEIGHT_MM: (f32, f32) = (300.0, 10_000.0);
@@ -147,7 +149,7 @@ impl Wizard {
 
     /// Skip the rest of the views. This works when 2 views are stored.
     pub fn skip(&mut self) -> bool {
-        let allowed = self.step == Step::Scan && self.taken() >= MIN_VIEWS;
+        let allowed = self.step == Step::Scan && self.taken() >= MIN_WIZARD_VIEWS;
         if allowed {
             self.step = Step::Compute;
         }
@@ -184,7 +186,7 @@ impl Wizard {
     /// The quality numbers: pixels seen, pixels filled, mean wire error (mm), pixel count.
     pub fn report(&self) -> Vec<f32> {
         self.mapping.as_ref().map_or_else(Vec::new, |m| {
-            let r = m.report;
+            let r = &m.report;
             vec![
                 r.seen as f32,
                 r.filled as f32,

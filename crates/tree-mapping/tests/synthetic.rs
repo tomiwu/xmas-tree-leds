@@ -34,8 +34,12 @@ impl Rng {
 }
 
 fn truth() -> Vec<PixelPos> {
+    spiral(500)
+}
+
+fn spiral(count: usize) -> Vec<PixelPos> {
     let params = SpiralParams {
-        count: 500,
+        count,
         height: HEIGHT,
         base_diameter: 1400.0,
         top_diameter: 200.0,
@@ -232,4 +236,137 @@ fn a_wrong_blob_at_the_image_edge_does_not_change_the_scale() {
     assert!(mean <= 100.0, "mean {mean}");
     assert!(p95 <= 300.0, "p95 {p95}");
     assert_eq!(mapping.report.filled, 1);
+}
+
+fn one_view(truth: &[PixelPos], seed: u64) -> Mapping {
+    let mut rng = Rng(seed);
+    let b = blobs(truth, 0.0, 0.0, &mut rng);
+    let view = View {
+        angle_deg: 0.0,
+        blobs: &b,
+    };
+    map_views(&scene(), &[view]).unwrap()
+}
+
+fn mean_axis_error(truth: &[PixelPos], got: &[PixelPos], axis: fn(&Vec3) -> f32) -> f32 {
+    let sum: f32 = truth
+        .iter()
+        .zip(got)
+        .map(|(a, b)| (axis(&a.to_vec3()) - axis(&b.to_vec3())).abs())
+        .sum();
+    sum / truth.len() as f32
+}
+
+#[test]
+fn one_view_of_a_spiral_gets_the_height_and_the_lateral_value() {
+    let truth = truth();
+    for seed in 1..=5 {
+        let mapping = one_view(&truth, seed);
+        assert_eq!(mapping.positions.len(), truth.len());
+        let z = mean_axis_error(&truth, &mapping.positions, |p| p.z);
+        let lateral = mean_axis_error(&truth, &mapping.positions, |p| p.y);
+        assert!(z <= 50.0, "seed {seed}: z {z}");
+        assert!(lateral <= 50.0, "seed {seed}: lateral {lateral}");
+        let (mean, _) = stats(errors(&truth, &mapping.positions));
+        assert!(mean <= 100.0, "seed {seed}: mean {mean}");
+        assert_eq!(mapping.report.filled, 0);
+        assert_eq!(mapping.report.views.len(), 1);
+        assert_eq!(mapping.report.views[0].found, truth.len());
+    }
+}
+
+/// Count the pixels on the wrong side of the depth (the camera side is +X).
+fn wrong_side(truth: &[PixelPos], got: &[PixelPos]) -> usize {
+    truth
+        .iter()
+        .zip(got)
+        .filter(|(t, g)| t.x.abs() > 300 && (t.x > 0) != (g.x > 0))
+        .count()
+}
+
+#[test]
+fn one_view_of_a_spiral_keeps_the_side_of_the_depth() {
+    let truth = truth();
+    for seed in 1..=5 {
+        let mapping = one_view(&truth, seed);
+        let wrong = wrong_side(&truth, &mapping.positions);
+        assert!(wrong <= 2, "seed {seed}: {wrong} pixels on the wrong side");
+    }
+}
+
+/// A dense spiral has many pixels near each edge. Noise there gives a second
+/// peak on the same edge. This peak must not change the side.
+#[test]
+fn one_view_of_a_dense_spiral_keeps_the_side_of_the_depth() {
+    let truth = spiral(1000);
+    for seed in 1..=5 {
+        let mapping = one_view(&truth, seed);
+        let wrong = wrong_side(&truth, &mapping.positions);
+        assert!(wrong <= 4, "seed {seed}: {wrong} pixels on the wrong side");
+    }
+}
+
+/// A lead wire along the ground before the first pixel. It is off the cone.
+fn with_lead(truth: &[PixelPos], count: i16) -> Vec<PixelPos> {
+    let lead = (0..count).map(|i| PixelPos::new(0, -1900 + 100 * i, 0));
+    lead.chain(truth.iter().copied()).collect()
+}
+
+#[test]
+fn one_view_ignores_a_lead_wire_off_the_cone() {
+    let lead = 8;
+    let truth = with_lead(&truth(), lead);
+    for seed in 1..=3 {
+        let mapping = one_view(&truth, seed);
+        let tree = &truth[lead as usize..];
+        let got = &mapping.positions[lead as usize..];
+        let z = mean_axis_error(tree, got, |p| p.z);
+        let lateral = mean_axis_error(tree, got, |p| p.y);
+        assert!(z <= 50.0, "seed {seed}: z {z}");
+        assert!(lateral <= 50.0, "seed {seed}: lateral {lateral}");
+        let (mean, _) = stats(errors(tree, got));
+        assert!(mean <= 100.0, "seed {seed}: mean {mean}");
+    }
+}
+
+#[test]
+fn one_view_with_missed_pixels_fills_the_gaps() {
+    let truth = truth();
+    let mut rng = Rng(9);
+    let b = blobs(&truth, 0.0, 0.1, &mut rng);
+    let found = b.iter().flatten().count();
+    let view = View {
+        angle_deg: 0.0,
+        blobs: &b,
+    };
+    let mapping = map_views(&scene(), &[view]).unwrap();
+    assert_eq!(mapping.positions.len(), truth.len());
+    let report = &mapping.report.views[0];
+    assert_eq!((report.found, report.missing), (found, truth.len() - found));
+    let (mean, _) = stats(errors(&truth, &mapping.positions));
+    assert!(mean <= 120.0, "mean {mean}");
+}
+
+#[test]
+fn the_report_of_two_views_counts_the_missed_pixels_of_each_view() {
+    let truth = truth();
+    let mut rng = Rng(11);
+    let a = blobs(&truth, 0.0, 0.1, &mut rng);
+    let b = blobs(&truth, 90.0, 0.2, &mut rng);
+    let count = |v: &[Option<Blob>]| v.iter().flatten().count();
+    let views = [
+        View {
+            angle_deg: 0.0,
+            blobs: &a,
+        },
+        View {
+            angle_deg: 90.0,
+            blobs: &b,
+        },
+    ];
+    let report = map_views(&scene(), &views).unwrap().report;
+    let expected = [count(&a), count(&b)].map(|found| (found, truth.len() - found));
+    let got: Vec<_> = report.views.iter().map(|v| (v.found, v.missing)).collect();
+    assert_eq!(got, expected);
+    assert!(expected[0].1 > 0 && expected[1].1 > expected[0].1 / 2);
 }

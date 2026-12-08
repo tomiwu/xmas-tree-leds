@@ -31,25 +31,25 @@ const MIN_DEPTH: f32 = 1.0;
 
 /// A usable blob.
 #[derive(Clone, Copy)]
-struct Obs {
-    u: f32,
-    v: f32,
-    w: f32,
+pub(crate) struct Obs {
+    pub(crate) u: f32,
+    pub(crate) v: f32,
+    pub(crate) w: f32,
 }
 
 /// The direction of one view.
 #[derive(Clone, Copy)]
-struct Dir {
+pub(crate) struct Dir {
     sin: f32,
     cos: f32,
 }
 
 /// The lateral value, the height and the weight of one pixel in one view. Lengths are in millimetres.
 #[derive(Clone, Copy)]
-struct Sample {
-    a: f32,
-    z: f32,
-    w: f32,
+pub(crate) struct Sample {
+    pub(crate) a: f32,
+    pub(crate) z: f32,
+    pub(crate) w: f32,
 }
 
 /// The scale and the offsets of one view.
@@ -63,7 +63,7 @@ fn inside(scene: &Scene, blob: &Blob) -> bool {
     blob.u >= 0.0 && blob.u < scene.width as f32 && blob.v >= 0.0 && blob.v < scene.height as f32
 }
 
-fn usable(scene: &Scene, blob: &Option<Blob>) -> Option<Obs> {
+pub(crate) fn usable(scene: &Scene, blob: &Option<Blob>) -> Option<Obs> {
     let b = (*blob)?;
     (b.score >= MIN_SCORE && b.score.is_finite() && inside(scene, &b)).then_some(Obs {
         u: b.u,
@@ -72,7 +72,7 @@ fn usable(scene: &Scene, blob: &Option<Blob>) -> Option<Obs> {
     })
 }
 
-fn extent(values: impl Iterator<Item = f32>) -> Option<(f32, f32)> {
+pub(crate) fn extent(values: impl Iterator<Item = f32>) -> Option<(f32, f32)> {
     values.fold(None, |acc, x| match acc {
         None => Some((x, x)),
         Some((lo, hi)) => Some((lo.min(x), hi.max(x))),
@@ -107,7 +107,11 @@ fn sample(scene: &Scene, fit: &Fit, o: &Obs, depth: f32) -> Sample {
     }
 }
 
-fn view_samples(scene: &Scene, obs: &[Option<Obs>], depth: &[f32]) -> Vec<Option<Sample>> {
+pub(crate) fn view_samples(
+    scene: &Scene,
+    obs: &[Option<Obs>],
+    depth: &[f32],
+) -> Vec<Option<Sample>> {
     let Some(fit) = fit_view(scene, obs, depth) else {
         return vec![None; obs.len()];
     };
@@ -186,7 +190,12 @@ fn depth_of(scene: &Scene, dir: &Dir, p: &Vec3) -> f32 {
     (scene.camera_distance_mm - (p.x * dir.cos + p.y * dir.sin)).max(MIN_DEPTH)
 }
 
-fn update_depths(scene: &Scene, dirs: &[Dir], points: &[Option<Vec3>], depths: &mut [Vec<f32>]) {
+pub(crate) fn update_depths(
+    scene: &Scene,
+    dirs: &[Dir],
+    points: &[Option<Vec3>],
+    depths: &mut [Vec<f32>],
+) {
     for (view, dir) in depths.iter_mut().zip(dirs) {
         for (slot, point) in view.iter_mut().zip(points) {
             if let Some(p) = point {
@@ -208,7 +217,7 @@ fn mask_unsolved(obs: &mut [Vec<Option<Obs>>], points: &[Option<Vec3>]) {
     }
 }
 
-fn direction(view: &View) -> Dir {
+pub(crate) fn direction(view: &View) -> Dir {
     let (sin, cos) = view.angle_deg.to_radians().sin_cos();
     Dir { sin, cos }
 }
