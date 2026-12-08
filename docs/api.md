@@ -68,8 +68,10 @@ Rules:
 
 The tree can play Snake. `POST /api/cmd` takes these commands: `game snake start`, `game snake left`, `game snake right`, `game snake up`, `game snake down` and `game snake stop`.
 
-- The grid has 12 columns around the trunk and 6 rows in height. The columns wrap around the tree. The top and the bottom are walls.
-- Each pixel lights with its cell. A row must be as high as one turn of the spiral. Then each cell has pixels.
+- The grid has 22 columns around the trunk and 10 rows in height. The columns wrap around the tree. The top and the bottom are walls.
+- The grid models an ideal tree: a cone with 22 vertical runs of lights. The runs are serpentine (up, down, up, and so on). One run is one column. Pixel 0 is at the base of run 0.
+- The grid uses only the pixel count. It does not use the camera map or the computed spiral.
+- Each pixel lights with its cell. With 220 pixels or more, each cell has pixels.
 - The food goes only on a cell that has pixels. On a small tree, some cells have no pixels. The snake is dark in these cells.
 - The snake is green with a white head. The food is orange. After a game over, the snake is red. `game snake start` starts a new game.
 - The snake moves faster when it is longer.

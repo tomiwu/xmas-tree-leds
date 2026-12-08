@@ -180,6 +180,7 @@ mod tests {
         assert!(set.is_empty());
         assert!(!set.contains(CELLS as u8));
         assert!(!set.contains(255));
+        assert_eq!(CellSet::all(), ALL_CELLS);
         assert_eq!(ALL_CELLS.iter().count(), CELLS);
         assert!(!ALL_CELLS.contains(CELLS as u8));
     }
