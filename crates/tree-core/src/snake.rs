@@ -1,7 +1,7 @@
 //! The rules of Snake on the tree grid. The code has no clock and no pixels.
 //! The caller moves the snake with `step` and turns it with `turn`.
 
-use crate::grid::{ALL_CELLS, CELLS, COLS, ROWS};
+use crate::grid::{ALL_CELLS, CELLS, COLS, CellSet, ROWS};
 
 /// The number of cells of a new snake.
 const START_LEN: usize = 3;
@@ -80,8 +80,8 @@ pub struct Snake {
     score: u16,
     over: bool,
     rng: u32,
-    /// The cells that can get food. Bit `n` is cell `n`.
-    lit: u128,
+    /// The cells that can get food.
+    lit: CellSet,
 }
 
 impl Default for Snake {
@@ -93,8 +93,8 @@ impl Default for Snake {
 impl Snake {
     /// Make a snake in the middle of the grid. It moves to the right.
     /// The `seed` decides where the food goes. The food goes only on the cells in
-    /// `lit` (bit `n` is cell `n`). Thus the player can see it.
-    pub fn new(seed: u32, lit: u128) -> Self {
+    /// `lit`. Thus the player can see it.
+    pub fn new(seed: u32, lit: CellSet) -> Self {
         let mut body = heapless::Deque::new();
         let head = (ROWS / 2) * COLS + START_LEN;
         for cell in (head - START_LEN + 1..=head).rev() {
@@ -164,7 +164,7 @@ impl Snake {
     /// Return the lit cells that the snake does not use.
     fn free_cells(&self) -> impl Iterator<Item = u8> + '_ {
         (0..CELLS as u8)
-            .filter(|c| self.lit & 1u128 << c != 0)
+            .filter(|c| self.lit.contains(*c))
             .filter(|c| !self.body.iter().any(|b| b == c))
     }
 
@@ -346,7 +346,9 @@ mod tests {
 
     #[test]
     fn food_goes_only_on_lit_cells() {
-        let lit = 1u128 << 5 | 1u128 << 40;
+        let mut lit = CellSet::empty();
+        lit.insert(5);
+        lit.insert(40);
         for seed in 0..20 {
             let food = Snake::new(seed, lit).food();
             assert!(food == 5 || food == 40, "seed {seed}: food {food}");
@@ -356,7 +358,9 @@ mod tests {
     #[test]
     fn no_free_lit_cell_ends_the_game() {
         let mut snake = snake_at(&[cell(5, 0), cell(4, 0)], Dir::Right, 0);
-        snake.lit = 1u128 << cell(5, 0) | 1u128 << cell(4, 0);
+        snake.lit = CellSet::empty();
+        snake.lit.insert(cell(5, 0));
+        snake.lit.insert(cell(4, 0));
         snake.place_food();
         assert!(snake.is_over());
     }

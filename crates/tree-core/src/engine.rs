@@ -381,7 +381,9 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
 
     fn apply_game(&mut self, command: Command) {
         match command {
-            Command::GameStart => self.game.start(&self.positions, self.now_ms),
+            Command::GameStart => self
+                .game
+                .start(usize::from(self.config.pixel_count), self.now_ms),
             Command::GameTurn(dir) => self.game.turn(dir),
             Command::GameStop => self.game.stop(),
             _ => {}
@@ -1032,6 +1034,20 @@ mod tests {
         engine.execute_line("on").unwrap();
         engine.tick(T0 + 2);
         assert!(last_frame(&engine).iter().any(|p| *p != Rgb::BLACK));
+    }
+
+    #[test]
+    fn the_game_grid_does_not_use_the_positions() {
+        let frame_for = |positions: &[PixelPos]| {
+            let mut engine = Engine::new(FakeSink::default(), FakeStore::default(), positions);
+            engine.set_config(Config::default()).unwrap();
+            engine.tick(T0);
+            engine.execute_line("game snake start").unwrap();
+            engine.tick(T0 + 1);
+            last_frame(&engine).to_vec()
+        };
+        let flat = std::vec![PixelPos::new(1, 2, 3); 500];
+        assert_eq!(frame_for(&default_positions(500)), frame_for(&flat));
     }
 
     #[test]
