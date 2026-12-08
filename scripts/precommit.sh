@@ -45,6 +45,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 echo "==> 3/8 test"
 cargo test --workspace
 node --test web/app.test.mjs
+scripts/loop-tests.sh
 
 echo "==> 4/8 coverage"
 cargo llvm-cov --package tree-core --package tree-mapping --fail-under-lines 85

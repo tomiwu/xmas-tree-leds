@@ -26,7 +26,7 @@ Run `scripts/precommit.sh`. It runs:
 
 1. `cargo fmt --all --check`
 2. `cargo clippy --workspace --all-targets -- -D warnings`
-3. `cargo test --workspace`
+3. `cargo test --workspace`, the page tests and `scripts/loop-tests.sh` (unit tests of the loop helpers in `.sandcastle/lib`)
 4. `cargo llvm-cov` for `tree-core` and `tree-mapping` with `--fail-under-lines 85`
 5. the CRAP gate: `scripts/crap.sh` (limit 6, see below)
 6. the WASM build and size check of `tree-web`
