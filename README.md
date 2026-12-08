@@ -27,6 +27,7 @@ Status: planning. See `docs/PRD.md`, `docs/overview.md` and `docs/issues.md`.
 3. Flash: see [the flash guide](docs/flashing.md).
 4. Join the Wi-Fi `Choinka`. Open `http://choinka.local` (or `http://192.168.4.1`).
 5. Map the tree: see the mapping page. To build the map file on a Mac, see [the mapping tool guide](docs/mapping-cli.md).
+6. Optional: control the tree from the bot over the internet. See [the remote control guide](docs/remote.md).
 
 ## Repository layout (planned)
 
