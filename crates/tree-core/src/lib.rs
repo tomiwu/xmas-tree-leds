@@ -10,6 +10,7 @@ extern crate std;
 pub mod api;
 pub mod auth;
 pub mod breakout;
+mod breakout_game;
 pub mod buf;
 pub mod color;
 pub mod command;
@@ -49,7 +50,7 @@ pub use dns::{DNS_MAX, DnsError, HOTSPOT_IP, PORTAL_URL, answer as dns_answer};
 pub use effect::{EFFECTS, Effect, EffectFn, Params, find_effect, next_effect, render};
 pub use engine::{CONFIG_KEY, Engine, Reply, Status};
 pub use frame::{Frame, FrameError, MAX_PIXELS, PixelPos};
-pub use game::{Game, GamePhase};
+pub use game::{Game, GameKind, GamePhase};
 pub use gamma::GammaTable;
 pub use grid::{ALL_CELLS, CELLS, COLS, CellSet, Grid, ROWS, RUNS};
 pub use map::{

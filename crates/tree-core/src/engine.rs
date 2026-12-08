@@ -8,7 +8,7 @@ use crate::command::{Command, ParseError, Slot};
 use crate::config::Config;
 use crate::effect::{EFFECTS, Effect, Params, find_effect, next_effect, render};
 use crate::frame::{Frame, FrameError, MAX_PIXELS, PixelPos};
-use crate::game::{Game, GamePhase};
+use crate::game::{Game, GameKind, GamePhase};
 use crate::map::{MapError, clear_map, default_positions, load_positions, save_map};
 use crate::playlist::Playlist;
 use crate::ports::{KvStore, PixelSink, StoreError};
@@ -54,9 +54,13 @@ pub struct Status {
     /// The phase of the scan. The pixel index is in `ScanPhase::Pixel`.
     pub scan: ScanPhase,
     pub game: GamePhase,
+    /// The game that runs. `None` means no game runs.
+    pub play: Option<GameKind>,
+    /// The lives of the Breakout game. It is 0 when Breakout does not run.
+    pub lives: u8,
     /// The Snake walls setting.
     pub walls: bool,
-    /// The score of the Snake game. It is 0 when no game runs.
+    /// The score of the game that runs. It is 0 when no game runs.
     pub score: u16,
     /// The daily schedule. It says when the tree has no time source.
     pub schedule: ScheduleStatus,
@@ -125,8 +129,10 @@ fn keeps_game(command: Command) -> bool {
         Command::On
             | Command::Off
             | Command::Brightness(_)
-            | Command::GameStart
+            | Command::GameStart(_)
             | Command::GameTurn(_)
+            | Command::PaddleHold(_)
+            | Command::PaddleRelease
             | Command::GameStop
             | Command::SnakeWalls(_)
     )
@@ -317,6 +323,8 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
             auto: self.playlist.seconds(),
             scan: self.scan.phase(),
             game: self.game.phase(),
+            play: self.game.kind(),
+            lives: self.game.lives(),
             walls: self.config.snake_walls,
             score: self.game.score(),
             schedule: ScheduleStatus::new(self.schedule, self.time_known),
@@ -386,11 +394,21 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
 
     fn apply_game(&mut self, command: Command) {
         match command {
-            Command::GameStart => self
-                .game
-                .start(usize::from(self.config.pixel_count), self.now_ms),
-            Command::GameTurn(dir) => self.game.turn(dir),
+            Command::GameStart(kind) => {
+                let pixels = usize::from(self.config.pixel_count);
+                self.game.start(kind, pixels, self.now_ms);
+            }
             Command::GameStop => self.game.stop(),
+            other => self.apply_control(other),
+        }
+    }
+
+    /// Do a command for the controls of a running game.
+    fn apply_control(&mut self, command: Command) {
+        match command {
+            Command::GameTurn(dir) => self.game.turn(dir),
+            Command::PaddleHold(dir) => self.game.hold(dir, self.now_ms),
+            Command::PaddleRelease => self.game.release(),
             _ => {}
         }
     }
@@ -1099,6 +1117,160 @@ mod tests {
                 .take(200)
                 .all(|p| p.r > 0 && p.g == 0)
         );
+    }
+
+    /// An engine that has 750 pixels. The time of the start is even.
+    fn big_engine() -> Engine<FakeSink, FakeStore> {
+        let mut engine = spiral_engine();
+        engine.execute_line("pixels 750").unwrap();
+        engine.tick(T0 + 10);
+        engine
+    }
+
+    fn play(engine: &Engine<FakeSink, FakeStore>) -> Option<GameKind> {
+        engine.status().play
+    }
+
+    #[test]
+    fn breakout_starts_with_lives_and_shows_the_paddle() {
+        let mut engine = big_engine();
+        engine.execute_line("game breakout start").unwrap();
+        engine.tick(T0 + 11);
+        let status = engine.status();
+        assert_eq!(
+            (status.game, status.play),
+            (GamePhase::Playing, Some(GameKind::Breakout))
+        );
+        assert_eq!((status.lives, status.score), (3, 0));
+        assert!(last_frame(&engine).iter().any(|p| p.b > p.r && p.b > 0));
+    }
+
+    /// Return the pixels with the colour of the paddle.
+    fn paddle_pixels(engine: &Engine<FakeSink, FakeStore>) -> std::vec::Vec<usize> {
+        let blue = |p: &Rgb| p.b > p.r && p.b > p.g;
+        let found = last_frame(engine)
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| blue(p));
+        found.map(|(index, _)| index).collect()
+    }
+
+    #[test]
+    fn the_paddle_moves_and_holds_with_commands() {
+        let mut engine = big_engine();
+        engine.execute_line("game breakout start").unwrap();
+        engine.tick(T0 + 11);
+        let at_start = paddle_pixels(&engine);
+        assert!(!at_start.is_empty());
+        engine.execute_line("game breakout left").unwrap();
+        engine.tick(T0 + 12);
+        let after_left = paddle_pixels(&engine);
+        assert_ne!(after_left, at_start);
+        engine.tick(T0 + 11 + 119);
+        assert_eq!(paddle_pixels(&engine), after_left);
+        engine.tick(T0 + 11 + 120);
+        let held = paddle_pixels(&engine);
+        assert_ne!(held, after_left);
+        engine.execute_line("game breakout release").unwrap();
+        engine.tick(T0 + 11 + 240);
+        assert_eq!(paddle_pixels(&engine), held);
+    }
+
+    #[test]
+    fn the_ball_breaks_a_block_and_the_score_rises() {
+        let mut engine = big_engine();
+        engine.execute_line("game breakout start").unwrap();
+        for step in 1..=40 {
+            engine.tick(T0 + 10 + step * 400);
+            if engine.status().score > 0 {
+                break;
+            }
+        }
+        assert_eq!(engine.status().score, 1);
+    }
+
+    #[test]
+    fn a_missed_ball_costs_a_life_and_the_last_life_ends_the_game() {
+        let mut engine = big_engine();
+        engine.execute_line("game breakout start").unwrap();
+        for step in 1..=400 {
+            engine.tick(T0 + 10 + step * 400);
+            if engine.status().lives < 3 {
+                break;
+            }
+        }
+        assert!(engine.status().lives < 3);
+        assert_eq!(game_status(&engine), GamePhase::Playing);
+        engine.game.keep_one_block(0, 9, 1);
+        for step in 401..=800 {
+            engine.tick(T0 + 10 + step * 400);
+        }
+        assert_eq!(game_status(&engine), GamePhase::Over);
+        assert_eq!(engine.status().lives, 0);
+        assert!(std::format!("{}", engine.status()).contains("game=over"));
+    }
+
+    #[test]
+    fn the_last_block_wins_the_game() {
+        let mut engine = big_engine();
+        engine.execute_line("game breakout start").unwrap();
+        engine.game.keep_one_block(15, 6, 3);
+        for step in 1..=5 {
+            engine.tick(T0 + 10 + step * 400);
+        }
+        assert_eq!(game_status(&engine), GamePhase::Won);
+        assert!(last_frame(&engine).iter().any(|p| p.g > 0 && p.r == 0));
+    }
+
+    #[test]
+    fn a_new_game_replaces_the_other_game() {
+        let mut engine = big_engine();
+        engine.execute_line("game snake start").unwrap();
+        assert_eq!(play(&engine), Some(GameKind::Snake));
+        engine.execute_line("game breakout start").unwrap();
+        assert_eq!(
+            (play(&engine), engine.status().lives),
+            (Some(GameKind::Breakout), 3)
+        );
+        engine.execute_line("game snake start").unwrap();
+        assert_eq!(
+            (play(&engine), engine.status().lives),
+            (Some(GameKind::Snake), 0)
+        );
+        engine.execute_line("game breakout start").unwrap();
+        engine.execute_line("game breakout stop").unwrap();
+        assert_eq!(
+            (play(&engine), game_status(&engine)),
+            (None, GamePhase::Off)
+        );
+    }
+
+    #[test]
+    fn breakout_commands_do_not_work_in_a_snake_game() {
+        let mut engine = big_engine();
+        engine.execute_line("game snake start").unwrap();
+        engine.execute_line("game breakout left").unwrap();
+        engine.execute_line("game breakout release").unwrap();
+        assert_eq!(
+            (play(&engine), game_status(&engine)),
+            (Some(GameKind::Snake), GamePhase::Playing)
+        );
+    }
+
+    #[test]
+    fn an_effect_command_ends_breakout_and_brightness_keeps_it() {
+        let mut engine = big_engine();
+        engine.execute_line("game breakout start").unwrap();
+        for line in ["brightness 40", "off", "on"] {
+            engine.execute_line(line).unwrap();
+            assert_eq!(play(&engine), Some(GameKind::Breakout), "{line}");
+        }
+        engine.execute_line("effect solid").unwrap();
+        assert_eq!(
+            (play(&engine), game_status(&engine)),
+            (None, GamePhase::Off)
+        );
+        assert_eq!(engine.status().lives, 0);
     }
 
     proptest! {

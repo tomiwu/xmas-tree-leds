@@ -66,7 +66,7 @@ Rules:
 
 ## Game commands
 
-The tree can play Snake. `POST /api/cmd` takes these commands: `game snake start`, `game snake left`, `game snake right`, `game snake up`, `game snake down` and `game snake stop`.
+The tree can play Snake and Breakout. One game runs at a time. `POST /api/cmd` takes these commands for Snake: `game snake start`, `game snake left`, `game snake right`, `game snake up`, `game snake down` and `game snake stop`.
 
 - The grid has 22 columns around the trunk and 10 rows in height. The top and the bottom are always walls. A move from the tip to the base does not exist.
 - The command `game snake walls on` or `game snake walls off` sets the walls. The tree saves the setting in flash. The default is off.
@@ -80,7 +80,20 @@ The tree can play Snake. `POST /api/cmd` takes these commands: `game snake start
 - The snake is green with a white head. The food is orange. After a game over, the snake is red. `game snake start` starts a new game.
 - The snake moves faster when it is longer.
 - The brightness, `on` and `off` do not end the game. Any other command ends it.
-- The state has the fields `game` (`off`, `playing` or `over`), `score` and `walls` (`on` or `off`). The text of the command `status` has the value after `walls=`.
+- The state has the fields `game` (`off`, `playing`, `over` or `won`), `play` (`none`, `snake` or `breakout`), `lives`, `score` and `walls` (`on` or `off`). The text of the command `status` has the value after `walls=`.
+
+### Breakout
+
+`POST /api/cmd` takes these commands for Breakout: `game breakout start`, `game breakout left`, `game breakout right`, `game breakout release` and `game breakout stop`.
+
+- `game breakout start` starts a new game. A game that runs ends. This includes a Snake game. `game snake start` ends a Breakout game in the same way.
+- `game breakout left` and `game breakout right` move the paddle one cell at once. They also set a hold in that direction. While the hold is set, the paddle moves one cell every 120 ms. `game breakout release` clears the hold.
+- `game breakout stop` ends the game. The tree shows the effect again. A command for the other game does nothing while a game runs.
+- Breakout uses the same 22 by 10 grid as Snake. It uses the pixel count only. The paddle has three cells in row 0. The blocks fill the four top rows, on the cells that have pixels. The ball goes up from the paddle. The tree has 3 lives.
+- The paddle is blue and the ball is white. The blocks have one colour for each row. After `over`, the paddle and the ball are red. After `won`, they are green.
+- With fewer than 220 pixels, some cells have no pixels. A tree that has no pixel in the top rows has no blocks. Then the game is `won` at the start.
+- The ball is faster when the player breaks more blocks. `score` is the number of broken blocks. `lives` is the number of lives that remain. `lives` is 0 when Breakout does not run.
+- The brightness, `on` and `off` do not end the game. Any other command ends it, as in Snake.
 
 ## Examples for the bot
 
