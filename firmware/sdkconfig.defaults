@@ -26,3 +26,7 @@ CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="../../../../../../../partitions.csv"
 # A new firmware after an OTA update starts as "pending". It must mark itself
 # valid within 60 s (`tree_core::ota`). A reset before that rolls back to the old slot.
 CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
+
+# The remote link (WebSocket over TLS) checks the certificate of the relay with
+# the bundle of ESP-IDF. The repository has no certificate.
+CONFIG_MBEDTLS_CERTIFICATE_BUNDLE=y

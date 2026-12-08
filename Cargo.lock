@@ -844,6 +844,7 @@ dependencies = [
  "heapless",
  "hmac",
  "libm",
+ "log",
  "proptest",
  "sha2",
 ]

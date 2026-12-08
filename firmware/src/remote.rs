@@ -1,0 +1,197 @@
+//! The remote link task. A separate task owns the WebSocket client. The logic
+//! is in `tree_core::remote_link`. This file only connects it to ESP-IDF.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, PoisonError};
+use std::time::{Duration, Instant};
+
+use esp_idf_svc::sys::{esp_crt_bundle_attach, esp_random};
+use esp_idf_svc::ws::FrameType;
+use esp_idf_svc::ws::client::{
+    EspWebSocketClient, EspWebSocketClientConfig, WebSocketEvent, WebSocketEventType,
+};
+use tree_core::ParseError;
+use tree_core::Status;
+use tree_core::remote::{CounterStore, ENVELOPE_MAX, KEY_ID, KeyRing};
+use tree_core::remote_cfg::{load_key, load_url};
+use tree_core::remote_link::{Inputs, LinkError, LinkEvent, PING_MS, Remote, RemoteLink, Target};
+
+use crate::http::SharedEngine;
+use crate::nvs::NvsStore;
+
+/// The stack of the remote task in bytes. The buffers are on the heap.
+const STACK: usize = 8192;
+
+/// The stack of the task of the WebSocket client. The TLS handshake needs it.
+const CLIENT_STACK: usize = 8192;
+
+/// The time between two steps of the remote task.
+const TICK: Duration = Duration::from_millis(100);
+
+/// The longest wait for the first connection.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// The git commit of the build (see `build.rs`).
+const FW: &str = env!("CHOINKA_FW_COMMIT");
+
+/// One event of the client, as owned data. The client task sends it to the remote task.
+enum Event {
+    Connected,
+    Text(String),
+    Pong,
+    Closed,
+}
+
+/// Turn an event of the client into an `Event`. Other events give `None`.
+/// A text that is too long gives an empty text. The envelope check refuses it.
+fn map_event(event: &Result<WebSocketEvent<'_>, impl Sized>) -> Option<Event> {
+    let Ok(event) = event else {
+        return Some(Event::Closed);
+    };
+    match &event.event_type {
+        WebSocketEventType::Connected => Some(Event::Connected),
+        WebSocketEventType::Pong => Some(Event::Pong),
+        WebSocketEventType::Text(text) => Some(Event::Text(bounded(text))),
+        WebSocketEventType::Disconnected | WebSocketEventType::Closed => Some(Event::Closed),
+        _ => None,
+    }
+}
+
+fn bounded(text: &str) -> String {
+    if text.len() > ENVELOPE_MAX {
+        return String::new();
+    }
+    text.to_string()
+}
+
+/// The WebSocket client as a `RemoteLink`.
+struct EspLink {
+    client: Option<EspWebSocketClient<'static>>,
+    events: Option<Receiver<Event>>,
+    current: String,
+}
+
+impl EspLink {
+    fn new() -> Self {
+        Self {
+            client: None,
+            events: None,
+            current: String::new(),
+        }
+    }
+}
+
+fn client_config() -> EspWebSocketClientConfig<'static> {
+    EspWebSocketClientConfig {
+        crt_bundle_attach: Some(esp_crt_bundle_attach),
+        ping_interval_sec: Duration::from_millis(PING_MS),
+        task_stack: CLIENT_STACK,
+        disable_auto_reconnect: true,
+        ..Default::default()
+    }
+}
+
+fn start_client(url: &str, tx: Sender<Event>) -> Result<EspWebSocketClient<'static>, LinkError> {
+    EspWebSocketClient::new(url, &client_config(), CONNECT_TIMEOUT, move |event| {
+        if let Some(event) = map_event(event) {
+            tx.send(event).ok();
+        }
+    })
+    .map_err(|_| LinkError)
+}
+
+impl RemoteLink for EspLink {
+    fn connect(&mut self, url: &str) -> Result<(), LinkError> {
+        self.close();
+        let (tx, rx) = channel();
+        self.client = Some(start_client(url, tx)?);
+        self.events = Some(rx);
+        Ok(())
+    }
+
+    fn send_text(&mut self, text: &str) -> Result<(), LinkError> {
+        let client = self.client.as_mut().ok_or(LinkError)?;
+        client
+            .send(FrameType::Text(false), text.as_bytes())
+            .map_err(|_| LinkError)
+    }
+
+    fn poll(&mut self) -> Option<LinkEvent<'_>> {
+        let event = self.events.as_ref()?.try_recv().ok()?;
+        Some(match event {
+            Event::Connected => LinkEvent::Connected,
+            Event::Pong => LinkEvent::Pong,
+            Event::Closed => LinkEvent::Closed,
+            Event::Text(text) => {
+                self.current = text;
+                LinkEvent::Text(&self.current)
+            }
+        })
+    }
+
+    fn close(&mut self) {
+        self.client = None;
+        self.events = None;
+    }
+}
+
+/// The engine, behind its mutex. Each call holds the lock for a short time.
+struct Shared(SharedEngine);
+
+impl Target for Shared {
+    fn run(&mut self, line: &str) -> Result<(), ParseError> {
+        let mut engine = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        engine.execute_line(line).map(drop)
+    }
+
+    fn status(&self) -> Status {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .status()
+    }
+}
+
+/// Run the remote task for ever. The task reads the URL and the key from the
+/// store at each step, so a change on the page applies at once.
+fn run(
+    engine: SharedEngine,
+    settings: NvsStore,
+    counters: NvsStore,
+    online: &AtomicBool,
+    clock: Instant,
+) -> ! {
+    let mut remote = Remote::new(EspLink::new(), CounterStore::new(counters), FW);
+    let mut target = Shared(engine);
+    loop {
+        let url = load_url(&settings);
+        let keys = load_key(&settings).map(|key| KeyRing::new(KEY_ID, key));
+        let input = Inputs {
+            now_ms: clock.elapsed().as_millis() as u64,
+            // SAFETY: `esp_random` has no precondition.
+            rand: unsafe { esp_random() },
+            online: online.load(Ordering::Relaxed),
+            url: url.as_deref(),
+            keys: keys.as_ref(),
+        };
+        remote.step(&input, &mut target);
+        std::thread::sleep(TICK);
+    }
+}
+
+/// Start the remote task. `online` is true while the station has a Wi-Fi.
+/// A failed start gives a log line and the tree keeps working.
+pub fn spawn(
+    engine: SharedEngine,
+    settings: NvsStore,
+    counters: NvsStore,
+    online: Arc<AtomicBool>,
+    clock: Instant,
+) -> std::io::Result<()> {
+    std::thread::Builder::new()
+        .name("remote".to_string())
+        .stack_size(STACK)
+        .spawn(move || run(engine, settings, counters, &online, clock))
+        .map(drop)
+}

@@ -18,6 +18,8 @@
 //! | POST | `/api/map` | Save the binary record in the body. The CRC is checked first. |
 //! | DELETE | `/api/map` | Delete the saved map. The tree uses the computed spiral. |
 //! | POST | `/api/token` | Save the API token in the body. An empty body deletes it. |
+//! | POST | `/api/remote-url` | Save the relay URL (`wss://...`) in the body. An empty body deletes it. |
+//! | POST | `/api/remote-key` | Save the shared key (64 hex characters) in the body. An empty body deletes it. |
 //! | POST | `/api/ota` | The firmware does not take this route in `handle`: it streams the body (see `ota`). The answer here is 501. |
 
 use core::fmt::{self, Write};
@@ -33,6 +35,7 @@ use crate::game::GameKind;
 use crate::map::{MAP_MAX, MapError};
 use crate::ota::OtaError;
 use crate::ports::{KvStore, PixelSink};
+use crate::remote_cfg::RemoteCfgError;
 use crate::storage::{StorageError, encode_positions};
 
 /// The path of the firmware update. The host program streams this body to `ota::receive`.
@@ -143,7 +146,7 @@ impl Buffer {
         &self.bytes
     }
 
-    fn clear(&mut self) {
+    pub(crate) fn clear(&mut self) {
         self.bytes.clear();
     }
 
@@ -295,6 +298,7 @@ fn write_state(
     config: &Config,
     pixels: usize,
     now_ms: u64,
+    remote: (bool, bool),
 ) -> fmt::Result {
     write!(
         w,
@@ -322,7 +326,8 @@ fn write_state(
         w,
         concat!(
             r#"],"pixels":{},"order":"{}","data_khz":{},"current_ma":{},"#,
-            r#""scale_mm":{},"seed":{},"palette":"{}","time_ms":{}}}"#
+            r#""scale_mm":{},"seed":{},"palette":"{}","time_ms":{},"#,
+            r#""remote_url_set":{},"remote_key_set":{}}}"#
         ),
         pixels,
         config.color_order.name(),
@@ -332,6 +337,8 @@ fn write_state(
         status.seed,
         status.palette,
         now_ms,
+        remote.0,
+        remote.1,
     )
 }
 
@@ -342,6 +349,7 @@ fn state<'a, S: PixelSink, K: KvStore>(engine: &Engine<S, K>, out: &'a mut Buffe
         engine.config(),
         engine.frame().pixels().len(),
         engine.now_ms(),
+        engine.remote_flags(),
     );
     reply(200, JSON, written, out)
 }
@@ -420,6 +428,23 @@ fn token_post<S: PixelSink, K: KvStore>(
     }
 }
 
+/// Save the URL or the key of the remote link. The answer never has the value.
+fn remote_post<S: PixelSink, K: KvStore>(
+    engine: &mut Engine<S, K>,
+    body: &[u8],
+    set: fn(&mut Engine<S, K>, &str) -> Result<(), RemoteCfgError>,
+    invalid: &'static [u8],
+) -> Response<'static> {
+    let Some(text) = command_line(body) else {
+        return Response::bad_body();
+    };
+    match set(engine, text.trim()) {
+        Ok(()) => Response::ok(),
+        Err(RemoteCfgError::Invalid) => Response::bytes(400, JSON, invalid),
+        Err(RemoteCfgError::Store(_)) => Response::store_failed(),
+    }
+}
+
 fn page_for(method: Method, path: &str) -> Option<Page> {
     if method != Method::Get {
         return None;
@@ -473,6 +498,30 @@ fn api<'a, S: PixelSink, K: KvStore>(
         (Method::Post, "/api/cmd") => command(engine, request.body, out),
         (Method::Post, "/api/token") => token_post(engine, request.body),
         (_, "/api/map") => map_api(engine, request, out),
+        _ => remote_api(engine, request, path, out),
+    }
+}
+
+/// The routes of the remote link settings.
+fn remote_api<'a, S: PixelSink, K: KvStore>(
+    engine: &mut Engine<S, K>,
+    request: &Request<'_>,
+    path: &str,
+    out: &'a mut Buffer,
+) -> Response<'a> {
+    match (request.method, path) {
+        (Method::Post, "/api/remote-url") => remote_post(
+            engine,
+            request.body,
+            Engine::set_remote_url,
+            br#"{"error":"BadRemoteUrl"}"#,
+        ),
+        (Method::Post, "/api/remote-key") => remote_post(
+            engine,
+            request.body,
+            Engine::set_remote_key,
+            br#"{"error":"BadRemoteKey"}"#,
+        ),
         _ => read_api(engine, request.method, path, out),
     }
 }
@@ -635,7 +684,8 @@ mod tests {
                 r#""color_a":"ffffff","color_b":"000000","scanning":false,"#,
                 r#""game":"off","play":"none","lives":0,"score":0,"schedule":"none","walls":"off","#,
                 r#""effects":[{}],"pixels":3,"order":"rgb","data_khz":800,"#,
-                r#""current_ma":2000,"scale_mm":1000,"seed":0,"palette":"custom","time_ms":0}}"#
+                r#""current_ma":2000,"scale_mm":1000,"seed":0,"palette":"custom","time_ms":0,"#,
+                r#""remote_url_set":false,"remote_key_set":false}}"#
             ),
             EFFECTS[0].name,
             names.join(","),
@@ -1033,7 +1083,17 @@ mod tests {
     #[test]
     fn write_errors_are_returned() {
         let status = engine().status();
-        assert!(write_state(&mut Failing, &status, &Config::default(), 3, 0).is_err());
+        assert!(
+            write_state(
+                &mut Failing,
+                &status,
+                &Config::default(),
+                3,
+                0,
+                (false, false)
+            )
+            .is_err()
+        );
         assert!(write_effects(&mut Failing).is_err());
     }
 
@@ -1204,6 +1264,74 @@ mod tests {
             (400, r#"{"error":"BadBody"}"#)
         );
         assert!(!engine.auth().is_set());
+    }
+
+    const KEY_HEX: &str = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
+
+    fn post_to(engine: &mut Engine<FakeSink, FakeStore>, path: &str, body: &str) -> (u16, String) {
+        let (status, _, body) = call(engine, Method::Post, path, body.as_bytes());
+        (status, text(body))
+    }
+
+    #[test]
+    fn the_remote_settings_show_only_flags_in_the_state() {
+        let mut engine = engine();
+        assert!(
+            get(&mut engine, "/api/state")
+                .2
+                .ends_with(r#""remote_url_set":false,"remote_key_set":false}"#)
+        );
+        let url = post_to(&mut engine, "/api/remote-url", "wss://relay.test/ws/board");
+        assert_eq!(url, (200, String::from(r#"{"ok":true}"#)));
+        assert_eq!(post_to(&mut engine, "/api/remote-key", KEY_HEX).0, 200);
+        let state = get(&mut engine, "/api/state").2;
+        assert!(state.ends_with(r#""remote_url_set":true,"remote_key_set":true}"#));
+        assert!(!state.contains("relay.test") && !state.contains(KEY_HEX));
+    }
+
+    #[test]
+    fn an_empty_body_deletes_the_remote_settings() {
+        let mut engine = engine();
+        post_to(&mut engine, "/api/remote-url", "wss://relay.test");
+        post_to(&mut engine, "/api/remote-key", KEY_HEX);
+        assert_eq!(post_to(&mut engine, "/api/remote-url", "").0, 200);
+        assert_eq!(post_to(&mut engine, "/api/remote-key", "").0, 200);
+        assert_eq!(engine.remote_flags(), (false, false));
+    }
+
+    #[test]
+    fn a_bad_remote_value_gives_400_and_a_long_body_gives_400() {
+        let mut engine = engine();
+        let url = post_to(&mut engine, "/api/remote-url", "http://relay.test");
+        assert_eq!(url, (400, String::from(r#"{"error":"BadRemoteUrl"}"#)));
+        let key = post_to(&mut engine, "/api/remote-key", "abcd");
+        assert_eq!(key, (400, String::from(r#"{"error":"BadRemoteKey"}"#)));
+        let long = "a".repeat(MAX_BODY + 1);
+        assert_eq!(post_to(&mut engine, "/api/remote-key", &long).0, 400);
+        assert_eq!(engine.remote_flags(), (false, false));
+    }
+
+    #[test]
+    fn a_store_error_on_a_remote_setting_gives_500() {
+        let mut engine = engine();
+        engine.store_mut().fail = true;
+        assert_eq!(
+            post_to(&mut engine, "/api/remote-url", "wss://relay.test").0,
+            500
+        );
+    }
+
+    #[test]
+    fn the_remote_routes_need_the_token() {
+        let mut engine = engine_with_token();
+        for path in ["/api/remote-url", "/api/remote-key"] {
+            let (status, _) = call_with(&mut engine, Method::Post, path, None);
+            assert_eq!(status, 401);
+        }
+        let header = Some("Bearer s3cret-token-1");
+        let (status, _) = call_with(&mut engine, Method::Post, "/api/remote-url", header);
+        assert_eq!(status, 400);
+        assert_eq!(engine.remote_flags(), (false, false));
     }
 
     #[test]
