@@ -85,3 +85,10 @@ form button { margin-top: 4px; }
 
 .links { display: flex; gap: 8px; margin: 8px 0 0; }
 .links a { flex: 1; min-height: 52px; padding: 12px; text-align: center; color: var(--text); background: #243040; border: 1px solid var(--line); border-radius: 10px; text-decoration: none; }
+
+.tabs { display: flex; gap: 8px; max-width: 480px; margin: 12px auto; }
+.tabs button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); }
+[hidden] { display: none !important; }
+
+.paddle { display: flex; gap: 8px; margin: 8px 0; }
+.paddle button { min-height: 120px; font-size: 1.6rem; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }

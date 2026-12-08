@@ -12,7 +12,13 @@
   <p id="status" class="status" aria-live="polite">Connecting...</p>
 </header>
 
+<nav id="tabs" class="tabs" aria-label="Page">
+  <button type="button" data-page-tab="lights" aria-pressed="true">Lights</button>
+  <button type="button" data-page-tab="games" aria-pressed="false">Games</button>
+</nav>
+
 <main>
+  <div data-page-panel="lights">
   <section>
     <button id="power" type="button" class="big">...</button>
   </section>
@@ -26,18 +32,6 @@
     <h2>Map the tree</h2>
     <button id="scan-toggle" type="button">Start scan</button>
     <p class="links"><a href="/mapping">Mapping</a> <a href="/preview">Tree preview</a></p>
-  </section>
-
-  <section id="snake">
-    <h2>Snake <output id="score-out"></output></h2>
-    <button id="snake-start" type="button">Start Snake</button>
-    <div class="pad" id="snake-pad">
-      <button type="button" data-dir="up" aria-label="Up" class="up">&#9650;</button>
-      <button type="button" data-dir="left" aria-label="Left" class="left">&#9664;</button>
-      <button type="button" data-dir="right" aria-label="Right" class="right">&#9654;</button>
-      <button type="button" data-dir="down" aria-label="Down" class="down">&#9660;</button>
-    </div>
-    <button id="snake-stop" type="button">Stop Snake</button>
   </section>
 
   <section>
@@ -126,6 +120,37 @@
       </form>
     </details>
   </section>
+  </div>
+
+  <div data-page-panel="games" hidden>
+  <nav id="games" class="tabs" aria-label="Game">
+    <button type="button" data-game-tab="snake" aria-pressed="true">Snake</button>
+    <button type="button" data-game-tab="breakout" aria-pressed="false">Breakout</button>
+  </nav>
+
+  <section id="snake" data-game-panel="snake">
+    <h2>Snake <output id="score-out"></output></h2>
+    <button id="snake-start" type="button">Start Snake</button>
+    <div class="pad" id="snake-pad">
+      <button type="button" data-dir="up" aria-label="Up" class="up">&#9650;</button>
+      <button type="button" data-dir="left" aria-label="Left" class="left">&#9664;</button>
+      <button type="button" data-dir="right" aria-label="Right" class="right">&#9654;</button>
+      <button type="button" data-dir="down" aria-label="Down" class="down">&#9660;</button>
+    </div>
+    <!-- The Walls switch of issue 83 goes here. -->
+    <button id="snake-stop" type="button">Stop Snake</button>
+  </section>
+
+  <section id="breakout" data-game-panel="breakout" hidden>
+    <h2>Breakout <output id="breakout-out"></output></h2>
+    <button id="breakout-start" type="button">Start Breakout</button>
+    <div class="paddle" id="breakout-pad">
+      <button type="button" data-dir="left" aria-label="Left">&#9664; Left</button>
+      <button type="button" data-dir="right" aria-label="Right">Right &#9654;</button>
+    </div>
+    <button id="breakout-stop" type="button">Stop Breakout</button>
+  </section>
+  </div>
 </main>
 
 <script src="/app.js"></script>
