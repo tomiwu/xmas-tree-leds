@@ -1,6 +1,7 @@
 //! The remote link task. A separate task owns the WebSocket client. The logic
 //! is in `tree_core::remote_link`. This file only connects it to ESP-IDF.
 
+use std::str::Utf8Error;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::sync::{Arc, PoisonError};
@@ -53,6 +54,7 @@ enum Event {
 
 /// Turn an event of the client into an `Event`. Other events give `None`.
 /// A text that is too long gives an empty text. The envelope check refuses it.
+/// A text in several chunks or with bytes that are not UTF-8 also gives an empty text.
 fn map_event(event: &Result<WebSocketEvent<'_>, impl Sized>) -> Option<Event> {
     let Ok(event) = event else {
         return Some(Event::Closed);
@@ -60,17 +62,18 @@ fn map_event(event: &Result<WebSocketEvent<'_>, impl Sized>) -> Option<Event> {
     match &event.event_type {
         WebSocketEventType::Connected => Some(Event::Connected),
         WebSocketEventType::Pong => Some(Event::Pong),
-        WebSocketEventType::Text(text) => Some(Event::Text(bounded(text))),
+        WebSocketEventType::Text(message) => Some(Event::Text(bounded(message.complete_str()))),
         WebSocketEventType::Disconnected | WebSocketEventType::Closed => Some(Event::Closed),
         _ => None,
     }
 }
 
-fn bounded(text: &str) -> String {
-    if text.len() > ENVELOPE_MAX {
-        return String::new();
+/// Copy a whole text message. Refuse a chunk, a bad UTF-8 text and a long text.
+fn bounded(text: Option<Result<&str, Utf8Error>>) -> String {
+    match text {
+        Some(Ok(text)) if text.len() <= ENVELOPE_MAX => text.to_string(),
+        _ => String::new(),
     }
-    text.to_string()
 }
 
 /// The WebSocket client as a `RemoteLink`.
