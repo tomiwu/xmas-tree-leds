@@ -82,6 +82,8 @@ form button { margin-top: 4px; }
 .pad .left { grid-column: 1; grid-row: 2; }
 .pad .right { grid-column: 3; grid-row: 2; }
 .pad .down { grid-column: 2; grid-row: 3; }
+.switch { display: flex; align-items: center; justify-content: space-between; min-height: 52px; margin: 8px 0; }
+.switch input { width: 32px; height: 32px; margin: 0; }
 
 .links { display: flex; gap: 8px; margin: 8px 0 0; }
 .links a { flex: 1; min-height: 52px; padding: 12px; text-align: center; color: var(--text); background: #243040; border: 1px solid var(--line); border-radius: 10px; text-decoration: none; }
