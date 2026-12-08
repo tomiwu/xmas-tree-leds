@@ -34,6 +34,7 @@ pub mod power;
 pub mod remote;
 pub mod remote_cfg;
 pub mod remote_link;
+pub mod remote_state;
 pub mod scan;
 pub mod schedule;
 pub mod snake;
@@ -82,6 +83,7 @@ pub use remote::{
 };
 pub use remote_cfg::{KEY_HEX_LEN, KEY_KEY, RemoteCfgError, URL_KEY, URL_MAX};
 pub use remote_link::{LinkError, LinkEvent, Outcome, Remote, RemoteLink, Target};
+pub use remote_state::RemoteState;
 pub use scan::{Scan, ScanPhase};
 pub use schedule::{
     MINUTES_PER_DAY, SCHEDULE_KEY, SCHEDULE_LEN, Schedule, ScheduleStatus, TIME_ZONE,

@@ -327,7 +327,7 @@ fn write_state(
         concat!(
             r#"],"pixels":{},"order":"{}","data_khz":{},"current_ma":{},"#,
             r#""scale_mm":{},"seed":{},"palette":"{}","time_ms":{},"#,
-            r#""remote_url_set":{},"remote_key_set":{}}}"#
+            r#""remote_url_set":{},"remote_key_set":{},"remote":"{}"}}"#
         ),
         pixels,
         config.color_order.name(),
@@ -339,13 +339,14 @@ fn write_state(
         now_ms,
         remote.0,
         remote.1,
+        status.remote,
     )
 }
 
 fn state<'a, S: PixelSink, K: KvStore>(engine: &Engine<S, K>, out: &'a mut Buffer) -> Response<'a> {
     let written = write_state(
         out,
-        &engine.status(),
+        &engine.shown_status(),
         engine.config(),
         engine.frame().pixels().len(),
         engine.now_ms(),
@@ -593,6 +594,7 @@ mod tests {
     use super::*;
     use crate::config::Config;
     use crate::frame::{MAX_PIXELS, PixelPos};
+    use crate::remote_state::RemoteState;
     use crate::storage::{encode_positions, positions_len};
     use crate::testing::{FakeSink, FakeStore};
     use std::string::String;
@@ -685,7 +687,7 @@ mod tests {
                 r#""game":"off","play":"none","lives":0,"score":0,"schedule":"none","walls":"off","#,
                 r#""effects":[{}],"pixels":3,"order":"rgb","data_khz":800,"#,
                 r#""current_ma":2000,"scale_mm":1000,"seed":0,"palette":"custom","time_ms":0,"#,
-                r#""remote_url_set":false,"remote_key_set":false}}"#
+                r#""remote_url_set":false,"remote_key_set":false,"remote":"off"}}"#
             ),
             EFFECTS[0].name,
             names.join(","),
@@ -1279,14 +1281,46 @@ mod tests {
         assert!(
             get(&mut engine, "/api/state")
                 .2
-                .ends_with(r#""remote_url_set":false,"remote_key_set":false}"#)
+                .ends_with(r#""remote_url_set":false,"remote_key_set":false,"remote":"off"}"#)
         );
         let url = post_to(&mut engine, "/api/remote-url", "wss://relay.test/ws/board");
         assert_eq!(url, (200, String::from(r#"{"ok":true}"#)));
         assert_eq!(post_to(&mut engine, "/api/remote-key", KEY_HEX).0, 200);
         let state = get(&mut engine, "/api/state").2;
-        assert!(state.ends_with(r#""remote_url_set":true,"remote_key_set":true}"#));
+        assert!(
+            state.ends_with(r#""remote_url_set":true,"remote_key_set":true,"remote":"offline"}"#)
+        );
         assert!(!state.contains("relay.test") && !state.contains(KEY_HEX));
+    }
+
+    #[test]
+    fn the_state_has_the_remote_field_with_each_value() {
+        let mut engine = engine();
+        post_to(&mut engine, "/api/remote-url", "wss://relay.test/ws/board");
+        post_to(&mut engine, "/api/remote-key", KEY_HEX);
+        for (state, name) in [
+            (RemoteState::Off, "offline"),
+            (RemoteState::Connecting, "connecting"),
+            (RemoteState::Connected, "connected"),
+            (RemoteState::Offline, "offline"),
+        ] {
+            engine.set_remote_state(state);
+            let body = get(&mut engine, "/api/state").2;
+            assert!(body.ends_with(&std::format!(r#""remote":"{name}"}}"#)));
+        }
+        post_to(&mut engine, "/api/remote-key", "");
+        let body = get(&mut engine, "/api/state").2;
+        assert!(body.ends_with(r#""remote":"off"}"#));
+        engine.set_remote_state(RemoteState::Connected);
+        assert!(
+            get(&mut engine, "/api/state")
+                .2
+                .ends_with(r#""remote":"off"}"#)
+        );
+        let Ok(Reply::Status(status)) = engine.execute_line("status") else {
+            panic!("no status");
+        };
+        assert_eq!(status.remote, RemoteState::Off);
     }
 
     #[test]

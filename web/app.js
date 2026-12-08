@@ -147,6 +147,13 @@ function showSliders(state) {
   $("speed-out").textContent = state.speed + " %";
 }
 
+const REMOTE_STATES = ["off", "connecting", "connected", "offline"];
+
+/** Return the line for the state of the remote link. An unknown value gives `offline`. */
+function remoteLine(value) {
+  return "Remote: " + (REMOTE_STATES.includes(value) ? value : "offline");
+}
+
 function showSettings(state) {
   setValue("color-a", "#" + state.color_a);
   setValue("color-b", "#" + state.color_b);
@@ -156,6 +163,7 @@ function showSettings(state) {
   setValue("current", state.current_ma);
   pixelCount = state.pixels;
   const word = (flag) => (flag ? "set" : "not set");
+  $("remote-link").textContent = remoteLine(state.remote);
   $("remote-state").textContent = "URL " + word(state.remote_url_set) + ", key " + word(state.remote_key_set) + ".";
 }
 

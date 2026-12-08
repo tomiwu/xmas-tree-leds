@@ -52,6 +52,9 @@ The tree can get signed commands from a relay (ADR 0003). The board connects out
 - `POST /api/remote-key` saves the shared key from the body: 64 hex characters (32 bytes). An empty body deletes it. A bad key gives status 400 with `BadRemoteKey`.
 - Both routes need the Bearer token when a token is set.
 - `GET /api/state` has `remote_url_set` and `remote_key_set`. It never gives the URL or the key.
+- `GET /api/state` also has `"remote"`. The value is `off` (no URL or no key), `connecting`, `connected` or `offline` (set, but not connected, for example on the hotspot). The text of the command `status` has `remote=<value>` at the end.
+- The remote task writes the state. The state agrees with the saved settings: without a URL or a key it is `off`. With both, it is never `off`. On the hotspot the task reads no settings, thus the page shows `offline`.
+- The page shows the line `Remote: <value>` in the form "Remote". An unknown value shows `Remote: offline`. The page reads the field from the state that it already polls.
 - The page has a form "Remote" in Settings. The key field is a password field. The page does not read the key back.
 
 The remote task connects only when the station has a Wi-Fi, the URL is set and the key is set. On the hotspot `Choinka` it does nothing.
@@ -97,7 +100,7 @@ Connection rules:
 
 Rules:
 
-- The state has the fields `scale_mm`, `seed` and `palette`. The text of the command `status` has `scale=<mm> seed=<n> palette=<name>` at the end.
+- The state has the fields `scale_mm`, `seed` and `palette`. The text of the command `status` has `scale=<mm> seed=<n> palette=<name> remote=<value>` at the end.
 - The firmware saves the three values in flash in the key `look`. The saved configuration is not changed. A missing or damaged record gives the defaults (1000 mm, seed 0, `custom`).
 - The tree does not save the colours of `custom`. After a restart, a saved palette gives its colours again. A saved `custom` gives the default colours.
 - The brightness and the current limiter work after the effect. These commands do not change them.
