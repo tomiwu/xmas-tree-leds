@@ -2,6 +2,10 @@
 
 This folder holds the source of the Kody package `@tomiwu/choinka`. It is the relay of ADR 0003 ([remote effects](../../docs/adr/0003-remote-effects.md)).
 
+## Intent
+
+The tree has no public address. This package gives it one. The board connects out to the app, and the bot sends signed commands through the app. Success: the bot changes the effect of the tree with one call, and nobody who lacks the key can change it.
+
 The board connects out to `wss://<app host>/ws/board`. The bot calls an export. The app signs the commands and pushes them to the board.
 
 ## Exports
@@ -24,10 +28,35 @@ The parameters of `setEffect` are `effect`, `palette`, `color_a`, `color_b`, `sc
 - The status frames of the board are not signed. The socket is public. The app keeps only known small fields. Do not trust a status frame for a decision.
 - A version holds the commands that the call sent. A rollback does not restore a setting that the version did not set.
 
+## How the bot sends a command
+
+Run an export from a saved-package context. Use the CLI `kody execute --invoke` or the Kody MCP tool `execute`. Do not use ad hoc code that calls `realtime` itself.
+
+1. Read the state: `kody execute --invoke kody:@tomiwu/choinka/status`. The result has `remote` (`online` when the last frame is 120 s old or less), `age_s` and `board` (the last frame with `effect`, `result` and `seq`). Write down `board.effect` to go back later.
+2. Look at the commands first: `kody execute --invoke kody:@tomiwu/choinka/setEffect --params '{"effect":"snow","dryRun":true}'`. The result lists the commands. Nothing is signed or sent.
+3. Send: `kody execute --invoke kody:@tomiwu/choinka/setEffect --params '{"effect":"snow","note":"test"}'`. The result is `{ "id": "<version id>" }`.
+4. Check: after 2 s read `http://<board ip>/api/state` (field `effect`) or call `status` again.
+5. Go back: call `setEffect` with the old effect, or `rollback` with no id to send the version before the active one. `rollback` also accepts `dryRun`.
+
+In the MCP tool `execute`, use the same exports with a static import: `import setEffect from "kody:@tomiwu/choinka/setEffect"; return await setEffect({ effect: "snow" });`.
+
+Rules for the bot:
+
+- Send small changes. Use only the parameters of `setEffect`. The allow list blocks all other commands.
+- The status of the board is not signed. Use it to show, not to decide.
+- Do not print the key. The key file on the box is `/workspace/xmas-tree-leds-secrets/choinka-remote-key` (mode 600). Pass it to a tool only from the file.
+- To change the key: make a new key, save the Kody package secret `choinkaRemoteKey-xmas-tree-leds` (scope `package`) from the file, and send the same key to the board with `POST /api/remote-key` (body from the file). Do both steps one after the other. Until both are done, the board answers `bad_mac`.
+
 ## Tests
 
 Run `scripts/kody-tests.sh` from the repository root. It needs Node 22.18 or newer. The tests use fakes and need no Kody and no network. CI runs them in the job `test`.
 
 ## Deployment
 
-The project bot deploys this package by hand. The loop does not deploy it. `src/app.ts` is the only file that uses the Kody host API. Its names for storage, secrets and realtime are an assumption. The project bot checks them when it deploys. The approval of the public app and of anonymous two-way realtime is a step for Tomasz in Kody.
+The Kody package is `@tomiwu/choinka`. The app URL is `https://choinka--tomiwu.kody.run`. The board connects to `wss://choinka--tomiwu.kody.run/ws/board`.
+
+The package source is the content of this folder. The project bot pushes it to the Kody git remote of the package and publishes it (`kody package publish`). The loop does not deploy it.
+
+- The key is a package secret (name `choinkaRemoteKey-xmas-tree-leds`). Kody never shows its value to code. The app signs through `credential(name).sign` (HMAC-SHA256, hex).
+- `src/host.ts` is the only file with a `kody:runtime` import. `src/app.ts` has the realtime hook `handleRealtimeEvent` and the fetch handler.
+- The app needs two approvals by the owner in Kody: internet-visible, and anonymous two-way realtime (`kody.app.realtime.anonymous`). A new credential need on a published, internet-visible package needs a new approval.

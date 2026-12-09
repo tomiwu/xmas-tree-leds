@@ -1,6 +1,6 @@
-// The relay logic. It has no Kody import. The ports hide storage, realtime and secrets.
+// The relay logic. It has no Kody import. The ports hide storage, realtime and the signing key.
 import { assertAllowed } from "./allow.ts";
-import { KEY_ID, parseKey, seal } from "./envelope.ts";
+import { KEY_ID, type Signer, sealWith } from "./envelope.ts";
 import { RelayError } from "./errors.ts";
 import { type EffectParams, commandsFor } from "./params.ts";
 import * as store from "./store.ts";
@@ -8,7 +8,8 @@ import * as store from "./store.ts";
 export interface Ports {
   storage: store.KeyValue;
   broadcast(envelope: string): Promise<void> | void;
-  secret(): Promise<string | undefined>;
+  // Sign a text with HMAC-SHA256 and give the MAC as hex. The relay never sees the key.
+  sign: Signer;
   now(): number;
   log(line: string): void;
 }
@@ -48,12 +49,26 @@ export function createRelay(ports: Ports) {
 
   async function push(commands: string[]): Promise<void> {
     commands.forEach(assertAllowed);
-    const key = parseKey(await ports.secret());
     const first = await store.reserveCounters(kv, commands.length);
     for (const [i, command] of commands.entries()) {
-      await ports.broadcast(seal(key, KEY_ID, first + i, command));
+      await ports.broadcast(await sealWith(ports.sign, KEY_ID, first + i, command));
     }
     ports.log(`push: ${commands.length} commands, counters ${first} to ${first + commands.length - 1}`);
+  }
+
+  // The commands that `setEffect` would send. It signs and sends nothing.
+  function planEffect(params: EffectParams): string[] {
+    const commands = commandsFor(params);
+    commands.forEach(assertAllowed);
+    return commands;
+  }
+
+  // The commands that `rollback` would send. It signs and sends nothing.
+  async function planRollback(id?: string): Promise<string[]> {
+    const version = await store.getVersion(kv, id ?? (await store.previousId(kv)));
+    if (version === null) throw new RelayError("no_version", "the version does not exist");
+    version.commands.forEach(assertAllowed);
+    return version.commands;
   }
 
   async function setEffect(params: EffectParams, note = ""): Promise<string> {
@@ -112,5 +127,5 @@ export function createRelay(ports: Ports) {
     }
   }
 
-  return { setEffect, status, rollback, listEffects, onBoardMessage };
+  return { setEffect, status, rollback, listEffects, planEffect, planRollback, onBoardMessage };
 }

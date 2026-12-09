@@ -23,13 +23,29 @@ export function macInput(keyId: number, counter: number, command: string): strin
   return `v1\n${keyId}\n${counter}\n${command}`;
 }
 
-export function seal(key: Uint8Array, keyId: number, counter: number, command: string): string {
+// A signer gives the MAC of a text as hex. Kody holds the key and never shows it to code.
+export type Signer = (message: string) => Promise<string>;
+
+function checkFields(keyId: number, counter: number): void {
   if (!Number.isInteger(keyId) || keyId < 0 || keyId > KEY_ID_MAX) {
     throw new RelayError("bad_key_id", "the key id must be 0 to 99");
   }
   if (!Number.isSafeInteger(counter) || counter < 1) {
     throw new RelayError("bad_counter", "the counter must be a positive integer");
   }
+}
+
+export function seal(key: Uint8Array, keyId: number, counter: number, command: string): string {
+  checkFields(keyId, counter);
   const mac = hmacHex(key, macInput(keyId, counter, command));
+  return `v1 ${keyId} ${counter} ${mac} ${command}`;
+}
+
+export async function sealWith(sign: Signer, keyId: number, counter: number, command: string): Promise<string> {
+  checkFields(keyId, counter);
+  const mac = await sign(macInput(keyId, counter, command));
+  if (typeof mac !== "string" || !/^[0-9a-f]{64}$/.test(mac)) {
+    throw new RelayError("bad_key", "the signer did not give a MAC of 64 hex characters");
+  }
   return `v1 ${keyId} ${counter} ${mac} ${command}`;
 }

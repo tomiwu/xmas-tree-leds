@@ -1,4 +1,5 @@
 // Fakes for the tests. They need no Kody and no network.
+import { hmacHex, parseKey } from "../src/logic/envelope.ts";
 import { createRelay } from "../src/logic/relay.ts";
 import type { KeyValue } from "../src/logic/store.ts";
 
@@ -24,7 +25,7 @@ export function fakeRelay(start = 1_800_000_000_000, secret = FAKE_KEY_HEX) {
   const relay = createRelay({
     storage,
     broadcast: (envelope) => void sent.push(envelope),
-    secret: async () => secret,
+    sign: async (message) => hmacHex(parseKey(secret), message),
     now: () => clock.now,
     log: (line) => void logs.push(line),
   });

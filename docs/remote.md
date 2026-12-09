@@ -21,7 +21,7 @@ The reasons are in [ADR 0003](adr/0003-remote-effects.md). The wire rules are in
 
 1. The tree has a Wi-Fi with internet.
 2. The board joined this Wi-Fi. Open the page, go to Settings, Wi-Fi, and save the name and the password.
-3. The Kody app `@tomiwu/choinka` is deployed. The project bot does this step by hand. The loop does not deploy it.
+3. The Kody app `@tomiwu/choinka` is deployed at `https://choinka--tomiwu.kody.run`. The project bot did this step by hand. The loop does not deploy it. The board URL is `wss://choinka--tomiwu.kody.run/ws/board`.
 
 ## 3. Secrets
 
@@ -31,7 +31,7 @@ This guide has names only. It has no secret value.
 |------|------------|
 | `choinkaRemoteKey-xmas-tree-leds` | The shared signing key. It has 32 bytes, written as 64 hex characters. |
 
-- The key comes later, through a masked field.
+- The project bot made the key with `openssl rand -hex 32`. It is in a file with mode 600 on the box, outside the repository. The bot put it in Kody as a package secret and on the board through `POST /api/remote-key`. No masked field was used.
 - Never put the key in the repository, in an issue or in a log.
 - The same key goes into Kody and into the board. When the keys are different, the board rejects each command.
 
@@ -49,7 +49,7 @@ The page never shows the key again. To remove the link, push "Delete both".
 
 ## 5. How the bot sends a change
 
-The bot calls the Kody exports of `@tomiwu/choinka`.
+The bot calls the Kody exports of `@tomiwu/choinka`. The exact calls are in [the package README](../kody/choinka/README.md#how-the-bot-sends-a-command).
 
 1. Call `setEffect` with the parameters and an optional note. The result is a version id.
 2. Call `status`. Read the result. It has the last status frame of the board, its age in seconds and the remote state.

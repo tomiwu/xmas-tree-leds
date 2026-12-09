@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { ALLOWED, assertAllowed } from "../src/logic/allow.ts";
-import { hmacHex, macInput, parseKey, seal } from "../src/logic/envelope.ts";
+import { hmacHex, macInput, parseKey, seal, sealWith } from "../src/logic/envelope.ts";
 
 test("test vector 1: key 0x0b, effect solid", () => {
   const key = new Uint8Array(32).fill(0x0b);
@@ -55,4 +55,17 @@ test("the allow list refuses a bad text or a long command", () => {
   assert.throws(() => assertAllowed(" on"), { code: "bad_command" });
   assert.throws(() => assertAllowed(`effect ${"a".repeat(200)}`), { code: "bad_command" });
   assert.throws(() => assertAllowed(5 as unknown as string), { code: "bad_command" });
+});
+
+test("sealWith gives the same line as seal", async () => {
+  const key = new Uint8Array(32).fill(0x0b);
+  const line = await sealWith(async (message) => hmacHex(key, message), 1, 1, "effect solid");
+  assert.equal(line, seal(key, 1, 1, "effect solid"));
+});
+
+test("sealWith refuses a bad key id, a bad counter and a bad MAC", async () => {
+  const sign = async () => "ab".repeat(32);
+  await assert.rejects(sealWith(sign, 100, 1, "on"), { code: "bad_key_id" });
+  await assert.rejects(sealWith(sign, 1, 0, "on"), { code: "bad_counter" });
+  await assert.rejects(sealWith(async () => "not-a-mac", 1, 1, "on"), { code: "bad_key" });
 });
