@@ -59,4 +59,5 @@ The package source is the content of this folder. The project bot pushes it to t
 
 - The key is a package secret (name `choinkaRemoteKey-xmas-tree-leds`). Kody never shows its value to code. The app signs through `credential(name).sign` (HMAC-SHA256, hex).
 - `src/host.ts` is the only file with a `kody:runtime` import. `src/app.ts` has the realtime hook `handleRealtimeEvent` and the fetch handler.
+- `credential(name).sign` needs a host name, also for HMAC. The Key must have that host in its allowed hosts, or `sign` fails with "This credential has no hosts". The host is `choinka--tomiwu.kody.run`. Nothing is sent to it. Only the owner can add it, on the Credentials page of Kody (Edit hosts) or through `/@tomiwu/-/connect/secrets?names=choinkaRemoteKey-xmas-tree-leds&hosts=choinka--tomiwu.kody.run`.
 - The app needs two approvals by the owner in Kody: internet-visible, and anonymous two-way realtime (`kody.app.realtime.anonymous`). A new credential need on a published, internet-visible package needs a new approval.
