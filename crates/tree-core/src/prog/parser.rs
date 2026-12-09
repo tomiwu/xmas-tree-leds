@@ -94,7 +94,7 @@ pub fn compile(src: &str) -> Result<Program, ProgError> {
 /// Compile the source text into `prog`. The caller owns the memory (the
 /// firmware keeps it on the heap). After an error, `prog` has no use.
 pub fn compile_into(src: &str, prog: &mut Program) -> Result<(), ProgError> {
-    *prog = Program::default();
+    prog.clear();
     if src.len() > SOURCE_MAX {
         return Err(ProgError::new(ErrorKind::TooLong, 1, 1));
     }
