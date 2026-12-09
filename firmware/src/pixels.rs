@@ -162,7 +162,11 @@ where
                 let now_ms = clock.elapsed().as_millis() as u64;
                 let period_ms = {
                     let mut engine = engine.lock().unwrap_or_else(PoisonError::into_inner);
-                    render_step(&mut engine, now_ms)
+                    let period_ms = render_step(&mut engine, now_ms);
+                    // The frame watchdog of the program language (`tree_core::prog_run`).
+                    let frame_us = u32::try_from(started.elapsed().as_micros()).unwrap_or(u32::MAX);
+                    engine.report_frame_us(frame_us);
+                    period_ms
                 };
                 let period = Duration::from_millis(u64::from(period_ms));
                 thread::sleep(period.saturating_sub(started.elapsed()));

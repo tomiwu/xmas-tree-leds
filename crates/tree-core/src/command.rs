@@ -13,6 +13,7 @@ use crate::net::{Credentials, NetError};
 use crate::order::ColorOrder;
 use crate::playlist::MAX_AUTO_SECONDS;
 use crate::ports::StoreError;
+use crate::prog::ProgError;
 use crate::scan::{MAX_SLOT_MS, MIN_SLOT_MS};
 use crate::schedule::{Schedule, parse_time};
 use crate::snake::Dir;
@@ -126,6 +127,14 @@ pub enum ParseError {
     BadSsid,
     /// The Wi-Fi password is not empty and not between 8 and 63 bytes.
     BadPassword,
+    /// The program text does not compile. The error has the place.
+    Program(ProgError),
+}
+
+impl From<ProgError> for ParseError {
+    fn from(error: ProgError) -> Self {
+        Self::Program(error)
+    }
 }
 
 impl From<StoreError> for ParseError {

@@ -59,7 +59,7 @@ pub enum StorageError {
 }
 
 /// Return the CRC-32 (IEEE 802.3, reflected, polynomial 0xEDB88320) of `data`.
-fn crc32(data: &[u8]) -> u32 {
+pub(crate) fn crc32(data: &[u8]) -> u32 {
     let mut crc = u32::MAX;
     for byte in data {
         crc ^= u32::from(*byte);
