@@ -482,7 +482,9 @@ const MAP_PIXELS_MAX = 1024;
 function checkPosition(position, index) {
   const good = (v) => Number.isInteger(v) && v >= I16_MIN && v <= I16_MAX;
   if (!Array.isArray(position) || position.length !== 3 || !position.every(good)) {
-    throw new Error("Position " + (index + 1) + " is not valid.");
+    throw new Error(
+      "Position " + (index + 1) + " is not valid: each position is three whole numbers from -32768 to 32767."
+    );
   }
 }
 
@@ -493,7 +495,10 @@ function jsonToMap(text, pixels) {
     throw new Error("The file has " + positions.length + " positions. The tree stores at most " + MAP_PIXELS_MAX + ".");
   }
   if (positions.length !== pixels) {
-    throw new Error("The file has " + positions.length + " positions. The tree has " + pixels + " pixels.");
+    throw new Error(
+      "The file has " + positions.length + " positions. The tree has " + pixels + " pixels. Set the pixel count to " +
+        positions.length + " in Settings, Pixels, then import again. A new count deletes the saved map."
+    );
   }
   positions.forEach(checkPosition);
   const bytes = new Uint8Array(RECORD_FRAME + positions.length * POSITION_BYTES);
@@ -535,20 +540,97 @@ function onExportMap() {
     .catch((error) => say("map-out", "Export failed: " + error.message));
 }
 
+/** The text for each error code of the tree on a map upload. */
+const MAP_ERRORS = {
+  Unauthorized: "The tree needs the API token. Enter it in Settings, API token.",
+  WrongCount: "The file has another number of positions than the tree has pixels.",
+  BadMap: "The tree refused the map. The file is damaged.",
+  TooLong: "The map is too large for the tree.",
+  StoreFailed: "The tree could not save the map.",
+};
+const NO_ANSWER = "No answer from the tree.";
+const NOT_VALID_ANSWER = "The tree sent an answer that is not valid.";
+
+/** Return the JSON of the answer. Throw a plain Error when the answer is not JSON. */
+async function answerJson(reply) {
+  try {
+    return await reply.json();
+  } catch (error) {
+    throw new Error(NOT_VALID_ANSWER);
+  }
+}
+
+/** Send the map record. Throw an Error with a plain reason when the tree refuses it. */
 async function sendMap(bytes) {
-  const reply = await fetch("/api/map", { method: "POST", body: bytes, headers: authHeaders() });
-  const data = await reply.json();
+  let reply;
+  try {
+    reply = await fetch("/api/map", { method: "POST", body: bytes, headers: authHeaders() });
+  } catch (error) {
+    throw new Error(NO_ANSWER + " Check that the phone is on the Wi-Fi of the tree.");
+  }
+  const data = await answerJson(reply);
   if (!reply.ok) {
-    throw new Error(data.error || "error " + reply.status);
+    throw new Error(MAP_ERRORS[data?.error] || data?.error || "error " + reply.status);
+  }
+}
+
+/** Return the pixel count of the tree now. Do not use the count of the last poll: it can be old. */
+async function readPixelCount() {
+  let reply;
+  try {
+    reply = await fetch("/api/state");
+  } catch (error) {
+    throw new Error(NO_ANSWER);
+  }
+  const state = await answerJson(reply);
+  if (!reply.ok || !state || !Number.isInteger(state.pixels)) {
+    throw new Error(NO_ANSWER);
+  }
+  return state.pixels;
+}
+
+/** Return the text of the chosen map file. Throw when the user chose the binary map. */
+async function readMapText(file) {
+  if (!file) {
+    throw new Error("Choose a map file.");
+  }
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  if (bytes[0] === MAP_MAGIC) {
+    throw new Error("This is the binary map. Choose the JSON map file (choinka-map.json).");
+  }
+  return new TextDecoder().decode(bytes);
+}
+
+/** Return true when the two byte arrays are equal. */
+function sameBytes(a, b) {
+  const left = new Uint8Array(a);
+  const right = new Uint8Array(b);
+  return left.length === right.length && left.every((value, i) => value === right[i]);
+}
+
+/** Read the map back from the tree. Throw when the tree has another map. */
+async function checkSavedMap(bytes) {
+  let saved;
+  try {
+    saved = await fetchMap();
+  } catch (error) {
+    throw new Error("The map was sent, but the page could not read it back. Export the map to check it.");
+  }
+  if (!sameBytes(saved, bytes)) {
+    throw new Error("The tree did not keep the map that was sent. Import the file again.");
   }
 }
 
 async function importMap(file) {
-  const bytes = jsonToMap(await file.text(), pixelCount);
-  if (confirm("Replace the map of the tree with the file " + file.name + "?")) {
-    await sendMap(bytes);
-    say("map-out", "The map is replaced.");
+  const pixels = await readPixelCount();
+  const bytes = jsonToMap(await readMapText(file), pixels);
+  if (!confirm("Replace the map of the tree with the file " + file.name + "?")) {
+    say("map-out", "Import cancelled. The map of the tree is not changed.");
+    return;
   }
+  await sendMap(bytes);
+  await checkSavedMap(bytes);
+  say("map-out", "The map is replaced (" + pixels + " positions).");
 }
 
 function onImportMap(event) {
