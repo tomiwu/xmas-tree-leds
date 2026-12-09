@@ -32,6 +32,7 @@ pub mod ota;
 pub mod playlist;
 pub mod ports;
 pub mod power;
+pub mod prog;
 pub mod remote;
 pub mod remote_cfg;
 pub mod remote_link;
