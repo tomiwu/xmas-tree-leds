@@ -257,3 +257,13 @@ proptest! {
         }
     }
 }
+
+#[test]
+fn compile_into_reuses_the_memory_and_forgets_the_old_program() {
+    let mut prog = Program::default();
+    let big = format!("var a = 1, b = 2; function beforeRender(d) {{}} {RENDER}");
+    compile_into(&big, &mut prog).unwrap();
+    compile_into(RENDER, &mut prog).unwrap();
+    assert_eq!(prog, compile(RENDER).unwrap());
+    assert!(compile_into("bad", &mut prog).is_err());
+}

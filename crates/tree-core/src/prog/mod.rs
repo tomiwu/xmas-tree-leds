@@ -6,10 +6,15 @@
 //! recursion. All jumps go forward. Thus each program ends. The compiler
 //! checks the stack depth and the code length before the program runs.
 
+mod builtins;
+pub mod examples;
 mod lexer;
 mod parser;
+mod vm;
 
+use builtins as f;
 pub use parser::{compile, compile_into};
+pub use vm::{Bounds, FUEL_RENDER, FUEL_SETUP, Vm, VmError};
 
 /// The longest source text in bytes.
 pub const SOURCE_MAX: usize = 2048;
@@ -24,7 +29,7 @@ pub const CONSTS_MAX: usize = 64;
 /// The longest code of `render3D`. This is also the fuel for each pixel.
 pub const RENDER_OPS_MAX: usize = 256;
 /// The longest code of `beforeRender` and of the start code.
-pub const SETUP_OPS_MAX: usize = 512;
+pub const SETUP_OPS_MAX: usize = 256;
 /// The deepest nesting of expressions and statements in the source.
 pub const NEST_MAX: usize = 32;
 
@@ -152,42 +157,47 @@ impl Op {
     }
 }
 
+/// The code of a built-in function. It gets the VM (for the time and the
+/// colour) and the arguments. Unused arguments are 0.
+pub type BuiltinFn = fn(&mut Vm, [f32; 3]) -> f32;
+
 /// A built-in function.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy)]
 pub struct Builtin {
     pub name: &'static str,
     pub arity: u8,
+    pub func: BuiltinFn,
 }
 
-const fn builtin(name: &'static str, arity: u8) -> Builtin {
-    Builtin { name, arity }
+const fn builtin(name: &'static str, arity: u8, func: BuiltinFn) -> Builtin {
+    Builtin { name, arity, func }
 }
 
 /// The built-in functions. `Call` uses the index in this table.
 pub static BUILTINS: [Builtin; 23] = [
-    builtin("sin", 1),
-    builtin("cos", 1),
-    builtin("tan", 1),
-    builtin("atan2", 2),
-    builtin("hypot", 2),
-    builtin("abs", 1),
-    builtin("floor", 1),
-    builtin("ceil", 1),
-    builtin("frac", 1),
-    builtin("sqrt", 1),
-    builtin("pow", 2),
-    builtin("min", 2),
-    builtin("max", 2),
-    builtin("clamp", 3),
-    builtin("mix", 3),
-    builtin("mod", 2),
-    builtin("wave", 1),
-    builtin("triangle", 1),
-    builtin("square", 2),
-    builtin("time", 1),
-    builtin("noise", 3),
-    builtin("hsv", 3),
-    builtin("rgb", 3),
+    builtin("sin", 1, |_, a| libm::sinf(a[0])),
+    builtin("cos", 1, |_, a| libm::cosf(a[0])),
+    builtin("tan", 1, |_, a| libm::tanf(a[0])),
+    builtin("atan2", 2, |_, a| libm::atan2f(a[0], a[1])),
+    builtin("hypot", 2, |_, a| libm::hypotf(a[0], a[1])),
+    builtin("abs", 1, |_, a| libm::fabsf(a[0])),
+    builtin("floor", 1, |_, a| libm::floorf(a[0])),
+    builtin("ceil", 1, |_, a| libm::ceilf(a[0])),
+    builtin("frac", 1, |_, a| f::frac(a[0])),
+    builtin("sqrt", 1, |_, a| libm::sqrtf(a[0].max(0.0))),
+    builtin("pow", 2, |_, a| libm::powf(a[0], a[1])),
+    builtin("min", 2, |_, a| a[0].min(a[1])),
+    builtin("max", 2, |_, a| a[0].max(a[1])),
+    builtin("clamp", 3, |_, a| a[0].max(a[1]).min(a[2])),
+    builtin("mix", 3, |_, a| a[0] + (a[1] - a[0]) * a[2]),
+    builtin("mod", 2, |_, a| f::modulo(a[0], a[1])),
+    builtin("wave", 1, |_, a| f::wave(a[0])),
+    builtin("triangle", 1, |_, a| f::triangle(a[0])),
+    builtin("square", 2, |_, a| f::square(a[0], a[1])),
+    builtin("time", 1, |vm, a| vm.time(a[0])),
+    builtin("noise", 3, |_, a| f::noise(a)),
+    builtin("hsv", 3, |vm, a| vm.set_hsv(a)),
+    builtin("rgb", 3, |vm, a| vm.set_rgb(a)),
 ];
 
 /// The part of a program. Each part has its own code.
@@ -227,6 +237,15 @@ pub struct Program {
 }
 
 impl Program {
+    /// Make the program empty. The memory stays in its place (no copy on the stack).
+    pub fn clear(&mut self) {
+        self.consts.clear();
+        self.code.iter_mut().for_each(Code::clear);
+        self.locals = [0; 3];
+        self.globals = 0;
+        self.has_before = false;
+    }
+
     /// The constants. `Const` uses the index in this list.
     pub fn consts(&self) -> &[f32] {
         &self.consts
