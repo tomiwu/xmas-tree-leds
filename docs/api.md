@@ -67,16 +67,20 @@ Connection rules:
 - After a close, the board waits 2 s, 4 s, 8 s, up to 300 s, plus a random 0 to 25 percent. A connection of 60 s or more sets the wait back to 2 s.
 - The board reconnects after the close of the Kody session (each 24 h).
 - A new URL closes the link. The board then connects to the new URL at once. The remote task reads the URL and the key again each second.
-- A text frame from the relay is one envelope (`v1 <key_id> <counter> <mac> <command>`). The relay may send only `on`, `off`, `effect`, `brightness`, `speed`, `color`, `scale`, `seed`, `palette`, `auto` and `status`. Other commands give the result `not_allowed`.
+- A text frame from the relay is one envelope (`v1 <key_id> <counter> <mac> <command>`). The relay may send only `on`, `off`, `effect`, `brightness`, `speed`, `color`, `scale`, `seed`, `palette`, `auto`, `status` and `prog`. Other commands give the result `not_allowed`. One command has 2064 bytes or less (a program of 2048 bytes and `prog set `). The envelope has no line breaks: the relay makes a program one line.
 - After each envelope, and each 60 s, the board sends one text frame:
 
 ```json
-{"t":"status","seq":42,"result":"ok","effect":"rainbow_height","brightness":60,"speed":50,"scale_mm":1000,"seed":0,"palette":"custom","color_a":"ffffff","color_b":"000000","on":true,"uptime_s":1234,"fw":"8a95dca0"}
+{"t":"status","seq":42,"result":"ok","effect":"rainbow_height","brightness":60,"speed":50,"scale_mm":1000,"seed":0,"palette":"custom","color_a":"ffffff","color_b":"000000","prog":"good:1a2b3c4d","on":true,"uptime_s":1234,"fw":"8a95dca0"}
 ```
 
 - `seq` is the last accepted counter. `result` is `ok`, `bad_mac`, `replay`, `bad_format`, `unknown_key`, `not_allowed`, `store_failed` or the name of the parser error.
 - The log lines are `remote: connecting`, `remote: connected`, `remote: disconnected, retry in <n> s` and `remote: envelope <seq> rejected: <reason>`. They have no key, no MAC and no URL.
 - With no relay, the tree keeps its last effect and settings. The page, the hotspot and the games work as before.
+
+## Program commands
+
+The bot can send a new effect as a program (source text). The tree compiles it. `POST /api/cmd` takes `prog set <source>`, `prog run`, `prog clear` and `prog list`. `GET /api/prog` gives the source of the saved program. The state has the fields `prog`, `prog_id`, `prog_good` and `prog_failed`. A compile error gives status 400 with `{"error":"Program","kind":"...","line":N,"col":N}`. The longest command body is 2112 bytes. See [program.md](program.md) for the language, the limits and the safety rules.
 
 ## Setting commands
 
