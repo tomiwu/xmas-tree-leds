@@ -97,12 +97,13 @@ test("the store keeps at most 50 versions and deletes the oldest", async () => {
 test("status shows the age of the last board frame", async () => {
   const { relay, clock } = fakeRelay();
   assert.deepEqual(await relay.status(), { board: null, age_s: null, remote: "unknown", active: null });
-  await relay.onBoardMessage('{"t":"status","seq":4,"result":"ok","effect":"fire","on":true}');
+  await relay.onBoardMessage('{"t":"status","seq":4,"result":"ok","effect":"fire","prog":"good:1a2b3c4d","on":true}');
   clock.now += 30_000;
   const online = await relay.status();
   assert.equal(online.age_s, 30);
   assert.equal(online.remote, "online");
   assert.equal(online.board?.effect, "fire");
+  assert.equal(online.board?.prog, "good:1a2b3c4d");
   clock.now += 200_000;
   assert.equal((await relay.status()).remote, "offline");
 });

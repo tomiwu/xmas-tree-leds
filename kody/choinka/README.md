@@ -17,11 +17,11 @@ The board connects out to `wss://<app host>/ws/board`. The bot calls an export. 
 | `rollback(id?)` | Sends the commands of a version again and marks it active. Without an id, it uses the version before the active one. |
 | `listEffects()` | The saved versions: id, time and note. |
 
-The parameters of `setEffect` are `effect`, `palette`, `color_a`, `color_b`, `scale_mm`, `seed`, `speed` and `brightness`. The app turns them into commands (`effect fire`, `color a ff0000` and so on). An unknown parameter or a bad value is an error. The app signs nothing in this case.
+The parameters of `setEffect` are `effect`, `palette`, `color_a`, `color_b`, `scale_mm`, `seed`, `speed`, `brightness`, `program` and `programAction`. The app turns them into commands (`effect fire`, `color a ff0000` and so on). An unknown parameter or a bad value is an error. The app signs nothing in this case.
 
 ## Rules
 
-- The allow list is `on`, `off`, `effect`, `brightness`, `speed`, `color`, `scale`, `seed`, `palette`, `auto` and `status`. Each command is checked before the app signs it. This is also true for the commands of a stored version.
+- The allow list is `on`, `off`, `effect`, `brightness`, `speed`, `color`, `scale`, `seed`, `palette`, `auto`, `status` and `prog`. One command has 2064 bytes or less. Each command is checked before the app signs it. This is also true for the commands of a stored version.
 - The key is the Kody secret `choinkaRemoteKey-xmas-tree-leds`: 64 hex characters. The code and the tests have no real key. No log line and no stored value has the key.
 - The counter is in the storage key `counter`. One call reserves one counter for each command. When the board answers `replay`, the app raises the counter and sends the active version again. It does this at most once in 10 s. The `seq` of the frame must be an integer and at most 100 above the own counter.
 - The app keeps 50 versions. One storage key holds one version: `effect:<id>`. The key `effect:active` holds the active id.
@@ -46,6 +46,16 @@ Rules for the bot:
 - The status of the board is not signed. Use it to show, not to decide.
 - Do not print the key. The key file on the box is `/workspace/xmas-tree-leds-secrets/choinka-remote-key` (mode 600). Pass it to a tool only from the file.
 - To change the key: make a new key, save the Kody package secret `choinkaRemoteKey-xmas-tree-leds` (scope `package`) from the file, and send the same key to the board with `POST /api/remote-key` (body from the file). Do both steps one after the other. Until both are done, the board answers `bad_mac`.
+
+## How the bot sends a program
+
+A program is an effect as source text (language reference: `docs/program.md`). The tree compiles it. No new firmware is necessary.
+
+1. Check the program on the box first. The relay does not send the compile error back. Use the same compiler: `cargo run -p tree-core --features std,alloc --example prog_preview -- <program.js> <out.ppm> [map.bin]`. It prints the error, or it writes one front view for each frame.
+2. Look at the command: `kody execute --invoke kody:@tomiwu/choinka/setEffect --params '{"program":"<source>","dryRun":true}'`. The app removes the comments and makes the program one line (the envelope has no line breaks). The language has no strings, thus `//` always starts a comment.
+3. Send it without `dryRun`. The tree runs the program as "pending". After 10 s of good frames it is "good". An error, slow frames or a restart within the 10 s go back to the good program.
+4. Check `status`: the frame of the board has `prog` (for example `pending:1a2b3c4d` or `good:1a2b3c4d`). The id is the CRC-32 of the one-line text.
+5. `{"programAction":"clear"}` deletes the program. `{"effect":"snow"}` stops it. `{"programAction":"run"}` starts it again.
 
 ## Tests
 

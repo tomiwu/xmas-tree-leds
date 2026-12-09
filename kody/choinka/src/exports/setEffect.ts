@@ -4,7 +4,7 @@ import type { EffectParams } from "../logic/params.ts";
 
 /**
  * Send an effect to the tree and save it as a new version. Call it to change the look of the tree.
- * @param input Effect parameters (`effect`, `palette`, `color_a`, `color_b`, `scale_mm`, `seed`, `speed`, `brightness`), an optional `note` and an optional `dryRun`. With `dryRun: true` the call only lists the commands. It signs and sends nothing.
+ * @param input Effect parameters (`effect`, `palette`, `color_a`, `color_b`, `scale_mm`, `seed`, `speed`, `brightness`), a `program` (source text, see docs/program.md) or a `programAction` (`run` or `clear`), an optional `note` and an optional `dryRun`. With `dryRun: true` the call only lists the commands. It signs and sends nothing.
  * @returns The id of the new version, or the commands for a dry run.
  * @example
  * import setEffect from "kody:@tomiwu/choinka/setEffect";

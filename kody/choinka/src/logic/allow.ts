@@ -13,16 +13,17 @@ export const ALLOWED: readonly string[] = [
   "palette",
   "auto",
   "status",
+  "prog",
 ];
 
-// The firmware limit of one command in bytes.
-export const COMMAND_MAX = 200;
+// The firmware limit of one command in bytes: `prog set ` and a program of 2048 bytes.
+export const COMMAND_MAX = 2064;
 
 const PLAIN = /^[\x21-\x7e]+( [\x21-\x7e]+)*$/;
 
 export function assertAllowed(command: string): void {
   if (typeof command !== "string" || command.length > COMMAND_MAX || !PLAIN.test(command)) {
-    throw new RelayError("bad_command", "the command is not plain text of 200 bytes or less");
+    throw new RelayError("bad_command", `the command is not plain text of ${COMMAND_MAX} bytes or less`);
   }
   const name = command.split(" ")[0] ?? "";
   if (!ALLOWED.includes(name)) {

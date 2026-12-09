@@ -40,7 +40,7 @@ const BACKOFF_LAST_STEP: u8 = 8;
 
 /// The commands that the relay may send. Other commands change the hardware
 /// set-up (pixel count, Wi-Fi, scan) and are refused.
-pub const ALLOWED: [&str; 11] = [
+pub const ALLOWED: [&str; 12] = [
     "on",
     "off",
     "effect",
@@ -52,6 +52,7 @@ pub const ALLOWED: [&str; 11] = [
     "palette",
     "auto",
     "status",
+    "prog",
 ];
 
 /// Return `true` when the relay may send this command.
@@ -194,7 +195,7 @@ pub fn write_status(
         concat!(
             r#"{{"t":"status","seq":{},"result":"{}","effect":"{}","brightness":{},"speed":{},"#,
             r#""scale_mm":{},"seed":{},"palette":"{}","color_a":"{}","color_b":"{}","#,
-            r#""on":{},"uptime_s":{},"fw":"{}"}}"#
+            r#""prog":"{}","on":{},"uptime_s":{},"fw":"{}"}}"#
         ),
         seq,
         result,
@@ -206,6 +207,7 @@ pub fn write_status(
         status.palette,
         hex(status.color_a),
         hex(status.color_b),
+        status.program,
         status.on,
         uptime_s,
         fw,
@@ -667,7 +669,8 @@ mod tests {
                 concat!(
                     r#"{{"t":"status","seq":0,"result":"ok","effect":"{}","brightness":100,"#,
                     r#""speed":70,"scale_mm":1000,"seed":0,"palette":"custom","#,
-                    r#""color_a":"ffffff","color_b":"000000","on":true,"uptime_s":1,"fw":"abc1234"}}"#
+                    r#""color_a":"ffffff","color_b":"000000","prog":"none","on":true,"#,
+                    r#""uptime_s":1,"fw":"abc1234"}}"#
                 ),
                 crate::effect::EFFECTS[0].name
             )
