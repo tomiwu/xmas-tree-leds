@@ -7,7 +7,10 @@ use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::sync::{Arc, PoisonError};
 use std::time::{Duration, Instant};
 
-use esp_idf_svc::sys::{esp_crt_bundle_attach, esp_random};
+use esp_idf_svc::io::EspIOError;
+use esp_idf_svc::sys::{
+    ESP_ERR_INVALID_ARG, ESP_ERR_NOT_FOUND, EspError, esp_crt_bundle_attach, esp_random,
+};
 use esp_idf_svc::ws::FrameType;
 use esp_idf_svc::ws::client::{
     EspWebSocketClient, EspWebSocketClientConfig, WebSocketEvent, WebSocketEventType,
@@ -53,12 +56,27 @@ enum Event {
     Closed,
 }
 
+/// Return `true` for an error of `esp-idf-svc` that is not a failure of the link.
+/// The crate cannot name the events `BEGIN`, `HEADER_RECEIVED` and `FINISH` of
+/// the WebSocket component, and it gives `ESP_ERR_INVALID_ARG` for them. It gives
+/// `ESP_ERR_NOT_FOUND` for a frame with an op code that it does not know.
+/// `BEGIN` comes when the client task starts. Before this check, it closed the
+/// link on each attempt, so the board never stayed connected.
+fn is_harmless(error: &EspIOError) -> bool {
+    error.0 == EspError::from_infallible::<ESP_ERR_INVALID_ARG>()
+        || error.0 == EspError::from_infallible::<ESP_ERR_NOT_FOUND>()
+}
+
 /// Turn an event of the client into an `Event`. Other events give `None`.
+/// An error event (`ESP_FAIL`) closes the link. An event that the crate does
+/// not know gives `None`.
 /// A text that is too long gives an empty text. The envelope check refuses it.
-/// A text in several chunks or with bytes that are not UTF-8 also gives an empty text.
-fn map_event(event: &Result<WebSocketEvent<'_>, impl Sized>) -> Option<Event> {
-    let Ok(event) = event else {
-        return Some(Event::Closed);
+/// A text in several chunks gives an empty text. A text with bytes that are not UTF-8 closes the link.
+fn map_event(event: &Result<WebSocketEvent<'_>, EspIOError>) -> Option<Event> {
+    let event = match event {
+        Ok(event) => event,
+        Err(error) if is_harmless(error) => return None,
+        Err(_) => return Some(Event::Closed),
     };
     match &event.event_type {
         WebSocketEventType::Connected => Some(Event::Connected),

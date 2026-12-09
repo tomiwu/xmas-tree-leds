@@ -96,6 +96,7 @@ Other commands give the result `not_allowed`. The app checks the list before it 
 |------|-------|--------|
 | `Remote: off` | The URL or the key is not set. | Set both in Settings, Remote. |
 | `Remote: offline` | No internet, a wrong URL, or a TLS error. | Check the Wi-Fi and the URL. Check that the Kody app is deployed. |
+| `Remote: offline` for more than 5 minutes, and the app is public | Firmware before the fix for issue #128 closed the link at the start event of the WebSocket client. | Flash firmware from the commit of that fix or later. |
 | `bad_mac` | The key in Kody and the key on the board are different. | Set the same key in both places. |
 | `replay` | The counter of the command is not larger than the last accepted counter. | Wait 10 s. The app raises the counter and sends the active version again by itself. Then call `status`. If the result is still `replay`, call `setEffect` again. |
 | `not_allowed` | The command is not on the allow list. | Use a command from section 6. |
