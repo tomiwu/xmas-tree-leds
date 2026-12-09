@@ -91,7 +91,7 @@ The state has the fields `wifi` and `ip`. `wifi` is `none` (no saved data), `con
 `POST /api/cmd` takes these commands. They change the look of the built-in effects.
 
 - `scale <mm>` sets the length of the spatial pattern in millimetres. The range is 50 to 10000. The default is 1000. A value outside the range gives status 400 with `OutOfRange`. A text that is not a number gives `BadNumber`.
-- `seed <n>` sets the seed of the random effects (`sparkle`, `fire`, `snow`, `twinkle` and `aurora`). The range is 0 to 4294967295. The default is 0.
+- `seed <n>` sets the seed of the random effects (`sparkle`, `fire`, `snow`, `twinkle`, `aurora` and `fireworks`). The range is 0 to 4294967295. The default is 0.
 - `palette <name>` sets colour A and colour B together. An unknown name gives status 400 with `UnknownPalette`.
 - `palette custom` keeps the colours that `color a` and `color b` set.
 - `color a <hex>` or `color b <hex>` after a palette changes that one colour. The palette name becomes `custom`.
