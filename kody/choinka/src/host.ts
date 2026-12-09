@@ -8,6 +8,8 @@ import type { KeyValue } from "./logic/store.ts";
 export const KEY_NAME = "choinkaRemoteKey-xmas-tree-leds";
 // The board connects to `/ws/board`. The facet name is `board`.
 export const BOARD_FACET = "board";
+// `sign` needs a host name, also for HMAC. The text is only a label. Nothing is sent to it.
+const SIGN_HOST = "choinka--tomiwu.kody.run";
 
 const storage: KeyValue = {
   get: async (key) => {
@@ -30,7 +32,7 @@ export const relay = createRelay({
   },
   sign: async (message) => {
     const key = await credential(KEY_NAME);
-    return key.sign({ type: "hmac", algorithm: "hmac-sha256", message, encoding: "hex" });
+    return key.sign({ type: "hmac", algorithm: "hmac-sha256", message, encoding: "hex", host: SIGN_HOST });
   },
   now: () => Date.now(),
   log: (line) => console.log(line),
