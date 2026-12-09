@@ -49,7 +49,7 @@ Rules for the bot:
 
 ## How the bot sends a program
 
-A program is an effect as source text (language reference: `docs/program.md`). The tree compiles it. No new firmware is necessary.
+A program is an effect as source text (language reference: [program.md](../../docs/program.md)). The tree compiles it. No new firmware is necessary.
 
 1. Check the program on the box first. The relay does not send the compile error back. Use the same compiler: `cargo run -p tree-core --features std,alloc --example prog_preview -- <program.js> <out.ppm> [map.bin]`. It prints the error, or it writes one front view for each frame.
 2. Look at the command: `kody execute --invoke kody:@tomiwu/choinka/setEffect --params '{"program":"<source>","dryRun":true}'`. The app removes the comments and makes the program one line (the envelope has no line breaks). The language has no strings, thus `//` always starts a comment.

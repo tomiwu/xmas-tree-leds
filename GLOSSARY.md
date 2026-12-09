@@ -16,6 +16,10 @@
 | mDNS | A way to find the ESP32 by name (`choinka.local`). |
 | Effect | A plain function: (position, time) gives a colour. |
 | Engine | The code that holds the state and renders one frame. |
+| Program | An effect as source text in the program language (`docs/program.md`). The tree compiles it. |
+| Pending program | A new program. It becomes good after 10 s of good frames. A restart, an error or slow frames before that go back to the good program. |
+| Good program | The last program that ran 10 s without a problem. |
+| Fuel | The number of steps that the VM may run for one pixel (256). |
 | Port | A Rust trait that hides the hardware. The firmware has the real one. Tests have a fake. |
 | Fake | A small test struct that replaces a port. |
 | Mapping | The one-time scan that finds the 3D position of each pixel with the phone camera. |

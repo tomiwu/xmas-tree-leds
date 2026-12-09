@@ -34,3 +34,39 @@ pub const EXAMPLES: [(&str, &str); 3] = [
     ("fire", FIRE),
     ("ring_and_sparkle", RING_AND_SPARKLE),
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::prog::compile;
+    use std::vec::Vec;
+
+    const DOC: &str = include_str!("../../../../docs/program.md");
+
+    /// The `js` code blocks of the documentation.
+    fn doc_blocks() -> Vec<&'static str> {
+        DOC.split("```js\n")
+            .skip(1)
+            .filter_map(|part| part.split("```").next())
+            .collect()
+    }
+
+    #[test]
+    fn all_programs_in_the_documentation_compile() {
+        let blocks = doc_blocks();
+        assert!(blocks.len() >= 4);
+        for block in blocks {
+            assert!(compile(block).is_ok(), "{block}");
+        }
+    }
+
+    #[test]
+    fn the_documentation_has_the_examples() {
+        for (name, src) in EXAMPLES {
+            assert!(
+                doc_blocks().contains(&src),
+                "{name} is not in docs/program.md"
+            );
+        }
+    }
+}
