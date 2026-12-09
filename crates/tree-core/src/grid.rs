@@ -1,15 +1,13 @@
-//! The game grid. It models an ideal tree: a perfect cone with `RUNS` vertical runs
-//! of lights. The runs are serpentine: up, down, up, and so on. The grid uses only
-//! the pixel count and the pixel index. It does not use the camera map or the
-//! computed spiral. Each pixel belongs to exactly one cell.
+//! The game grid. It cuts the tree into `COLS` columns around the trunk and `ROWS` rows
+//! in height. The grid uses the pixel positions (the camera map, or the computed spiral
+//! when no map is saved). It does not use the pixel index, thus the wiring does not
+//! matter. Each pixel belongs to exactly one cell.
 
 use crate::buf::{Bounded, Buf};
-use crate::frame::MAX_PIXELS;
+use crate::frame::{MAX_PIXELS, PixelPos};
 
-/// The number of columns. One column is one run of lights.
+/// The number of columns. A column is a sector of the tree, seen from above.
 pub const COLS: usize = 22;
-/// The number of vertical runs. It is equal to `COLS`.
-pub const RUNS: usize = COLS;
 /// The number of rows (height steps). Row 0 is the base. The last row is the tip.
 pub const ROWS: usize = 10;
 /// The number of cells. It is below 256, thus a cell index fits in one byte.
@@ -83,35 +81,40 @@ pub struct Grid {
     cells: Buf<u8>,
 }
 
-/// Return the number of pixels of a run. The first `count % RUNS` runs have one extra pixel.
-fn run_len(count: usize, run: usize) -> usize {
-    count / RUNS + usize::from(run < count % RUNS)
+/// Return the lowest and the highest height of `positions`. No position gives (0, 0).
+fn height_range(positions: &[PixelPos]) -> (i16, i16) {
+    let low = positions.iter().map(|pos| pos.z).min().unwrap_or(0);
+    let high = positions.iter().map(|pos| pos.z).max().unwrap_or(0);
+    (low, high)
 }
 
-/// Return the cell of the pixel `index` in the run `run`. The run has `len` pixels.
-/// An even run goes up. An odd run goes down. Thus the height flips on an odd run.
-fn run_cell(run: usize, index: usize, len: usize) -> u8 {
-    let height = if run.is_multiple_of(2) {
-        index
-    } else {
-        len - 1 - index
-    };
-    let row = (height * ROWS / len).min(ROWS - 1);
-    (row * COLS + run) as u8
+/// Return the column of a position. Column 0 starts at the +X axis. The azimuth
+/// rises counter-clockwise, seen from above. Thus, seen from the -Y side, the
+/// columns rise to the right.
+fn column(pos: PixelPos) -> usize {
+    let turns = libm::atan2f(f32::from(pos.y), f32::from(pos.x)) / core::f32::consts::TAU;
+    let part = turns - libm::floorf(turns);
+    ((part * COLS as f32) as usize).min(COLS - 1)
+}
+
+/// Return the row of the height `z`. Row 0 holds the height `low`. The last row holds `high`.
+fn row(z: i16, low: i16, high: i16) -> usize {
+    let span = i32::from(high) - i32::from(low) + 1;
+    let step = (i32::from(z) - i32::from(low)) * ROWS as i32 / span;
+    usize::try_from(step).unwrap_or(0).min(ROWS - 1)
 }
 
 impl Grid {
-    /// Map each pixel to a cell for a tree with `count` pixels. Use at most `MAX_PIXELS`.
-    /// The grid depends only on `count` and on the pixel index.
-    pub fn from_pixel_count(count: usize) -> Self {
-        let count = count.min(MAX_PIXELS);
+    /// Map each pixel to a cell. Use at most `MAX_PIXELS` positions.
+    /// The rows split the height from the lowest to the highest position in equal steps.
+    pub fn from_positions(positions: &[PixelPos]) -> Self {
+        let positions = positions.get(..MAX_PIXELS).unwrap_or(positions);
+        let (low, high) = height_range(positions);
         let mut cells = Buf::default();
-        for run in 0..RUNS {
-            let len = run_len(count, run);
-            for index in 0..len {
-                // The loops make `count` cells at most, thus the push cannot fail.
-                let _ = cells.push_bounded(run_cell(run, index, len));
-            }
+        for pos in positions {
+            let cell = row(pos.z, low, high) * COLS + column(*pos);
+            // The loop makes `MAX_PIXELS` cells at most, thus the push cannot fail.
+            let _ = cells.push_bounded(cell as u8);
         }
         Self { cells }
     }
@@ -135,34 +138,125 @@ impl Grid {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::vec::Vec;
 
-    fn runs_of(grid: &Grid) -> std::vec::Vec<usize> {
-        let mut sizes = std::vec![0; RUNS];
-        for cell in grid.cells() {
-            sizes[usize::from(*cell) % COLS] += 1;
-        }
-        sizes
+    /// The position in the middle of column `col` and at the height `z`. Radius 500 mm.
+    fn at(col: usize, z: i16) -> PixelPos {
+        let turns = (col as f32 + 0.5) / COLS as f32;
+        let angle = turns * core::f32::consts::TAU;
+        let (x, y) = (500.0 * libm::cosf(angle), 500.0 * libm::sinf(angle));
+        PixelPos::new(x as i16, y as i16, z)
     }
 
-    fn pixels_in(grid: &Grid, cell: usize) -> usize {
-        grid.cells()
-            .iter()
-            .filter(|c| usize::from(**c) == cell)
-            .count()
+    /// A position for each cell, in a reversed order that is not the order of the cells.
+    fn full_tree() -> Vec<PixelPos> {
+        let mut out = Vec::new();
+        for row in (0..ROWS).rev() {
+            for col in (0..COLS).rev() {
+                out.push(at(col, (row * 100) as i16));
+            }
+        }
+        out
+    }
+
+    fn cell(col: usize, row: usize) -> u8 {
+        (row * COLS + col) as u8
     }
 
     #[test]
     fn the_grid_has_22_columns_and_10_rows() {
-        assert_eq!((COLS, ROWS, CELLS, RUNS), (22, 10, 220, 22));
+        assert_eq!((COLS, ROWS, CELLS), (22, 10, 220));
     }
 
     #[test]
     fn every_pixel_has_one_cell_inside_the_grid() {
-        for count in [1, 23, 220, 500, 750, MAX_PIXELS] {
-            let grid = Grid::from_pixel_count(count);
-            assert_eq!(grid.cells().len(), count);
-            assert!(grid.cells().iter().all(|c| usize::from(*c) < CELLS));
-        }
+        let grid = Grid::from_positions(&full_tree());
+        assert_eq!(grid.cells().len(), CELLS);
+        assert!(grid.cells().iter().all(|c| usize::from(*c) < CELLS));
+    }
+
+    #[test]
+    fn a_tree_with_a_pixel_for_each_cell_has_no_dark_cell() {
+        let grid = Grid::from_positions(&full_tree());
+        assert_eq!(grid.lit_cells(), ALL_CELLS);
+    }
+
+    #[test]
+    fn the_cell_does_not_depend_on_the_pixel_index() {
+        let tree = full_tree();
+        let reversed: Vec<PixelPos> = tree.iter().rev().copied().collect();
+        let grid = Grid::from_positions(&tree);
+        let other = Grid::from_positions(&reversed);
+        let mut cells: Vec<u8> = other.cells().to_vec();
+        cells.reverse();
+        assert_eq!(grid.cells(), cells.as_slice());
+    }
+
+    #[test]
+    fn the_rows_follow_the_height() {
+        let tree: Vec<PixelPos> = (0..ROWS).map(|r| at(3, (r * 100) as i16 + 50)).collect();
+        let cells = Grid::from_positions(&tree);
+        let expected: Vec<u8> = (0..ROWS).map(|r| cell(3, r)).collect();
+        assert_eq!(cells.cells(), expected.as_slice());
+    }
+
+    #[test]
+    fn the_columns_follow_the_azimuth_and_start_at_the_x_axis() {
+        let tree: Vec<PixelPos> = (0..COLS).map(|c| at(c, 0)).collect();
+        let grid = Grid::from_positions(&tree);
+        let expected: Vec<u8> = (0..COLS).map(|c| cell(c, 0)).collect();
+        assert_eq!(grid.cells(), expected.as_slice());
+    }
+
+    #[test]
+    fn a_pixel_just_below_the_x_axis_is_in_the_last_column() {
+        let grid = Grid::from_positions(&[PixelPos::new(500, -5, 0), PixelPos::new(500, 5, 0)]);
+        assert_eq!(grid.cells(), [cell(COLS - 1, 0), cell(0, 0)]);
+    }
+
+    #[test]
+    fn a_pixel_on_the_trunk_axis_has_a_cell() {
+        let grid = Grid::from_positions(&[PixelPos::new(0, 0, 0), PixelPos::new(0, 0, 900)]);
+        assert_eq!(grid.cells(), [cell(0, 0), cell(0, ROWS - 1)]);
+    }
+
+    #[test]
+    fn the_rows_use_the_range_of_the_map_not_the_range_from_zero() {
+        let grid = Grid::from_positions(&[at(0, 1000), at(0, 2000)]);
+        assert_eq!(grid.cells(), [cell(0, 0), cell(0, ROWS - 1)]);
+    }
+
+    #[test]
+    fn a_flat_tree_has_only_row_0() {
+        let grid = Grid::from_positions(&[at(0, 7), at(5, 7)]);
+        assert!(grid.cells().iter().all(|c| usize::from(*c) < COLS));
+    }
+
+    #[test]
+    fn extreme_heights_stay_inside_the_grid() {
+        let grid = Grid::from_positions(&[at(0, i16::MIN), at(0, i16::MAX)]);
+        assert_eq!(grid.cells(), [cell(0, 0), cell(0, ROWS - 1)]);
+    }
+
+    #[test]
+    fn a_tree_without_positions_has_no_cells_and_all_lit_cells() {
+        let grid = Grid::from_positions(&[]);
+        assert!(grid.cells().is_empty());
+        assert_eq!(grid.lit_cells(), ALL_CELLS);
+    }
+
+    #[test]
+    fn more_positions_than_the_maximum_are_cut() {
+        let grid = Grid::from_positions(&std::vec![at(0, 0); MAX_PIXELS + 5]);
+        assert_eq!(grid.cells().len(), MAX_PIXELS);
+    }
+
+    #[test]
+    fn a_small_tree_has_dark_cells_and_they_are_not_lit() {
+        let grid = Grid::from_positions(&[at(0, 0), at(7, 500), at(7, 600)]);
+        let lit: Vec<u8> = grid.lit_cells().iter().collect();
+        assert_eq!(lit.len(), 3);
+        assert!(lit.len() < CELLS);
     }
 
     #[test]
@@ -176,7 +270,7 @@ mod tests {
         }
         assert!(!set.is_empty());
         assert!(!set.contains(1) && !set.contains(128) && !set.contains(218));
-        assert_eq!(set.iter().collect::<std::vec::Vec<u8>>(), [0, 127, 219]);
+        assert_eq!(set.iter().collect::<Vec<u8>>(), [0, 127, 219]);
     }
 
     #[test]
@@ -200,71 +294,5 @@ mod tests {
         assert_eq!(CellSet::all(), ALL_CELLS);
         assert_eq!(ALL_CELLS.iter().count(), CELLS);
         assert!(!ALL_CELLS.contains(CELLS as u8));
-    }
-
-    #[test]
-    fn a_count_of_zero_gives_no_cells_and_all_lit_cells() {
-        let grid = Grid::from_pixel_count(0);
-        assert!(grid.cells().is_empty());
-        assert_eq!(grid.lit_cells(), ALL_CELLS);
-    }
-
-    #[test]
-    fn a_count_above_the_maximum_is_capped() {
-        let grid = Grid::from_pixel_count(MAX_PIXELS + 5);
-        assert_eq!(grid.cells().len(), MAX_PIXELS);
-    }
-
-    #[test]
-    fn a_count_of_750_gives_two_long_runs_and_no_empty_cell() {
-        let grid = Grid::from_pixel_count(750);
-        assert_eq!(grid.cells().len(), 750);
-        let sizes = runs_of(&grid);
-        assert_eq!(sizes[..2], [35, 35]);
-        assert!(sizes[2..].iter().all(|size| *size == 34));
-        assert_eq!(grid.lit_cells(), ALL_CELLS);
-        for cell in 0..CELLS {
-            assert!(pixels_in(&grid, cell) >= 1, "cell {cell} is empty");
-        }
-    }
-
-    #[test]
-    fn the_runs_are_serpentine() {
-        let grid = Grid::from_pixel_count(750);
-        let cell = |col: usize, row: usize| (row * COLS + col) as u8;
-        let cells = grid.cells();
-        assert_eq!(cells[0], cell(0, 0));
-        assert_eq!(cells[34], cell(0, ROWS - 1));
-        assert_eq!(cells[35], cell(1, ROWS - 1));
-        assert_eq!(cells[69], cell(1, 0));
-        assert_eq!(cells[70], cell(2, 0));
-    }
-
-    #[test]
-    fn a_count_of_220_gives_one_pixel_in_each_cell() {
-        let grid = Grid::from_pixel_count(220);
-        assert!(runs_of(&grid).iter().all(|size| *size == 10));
-        for cell in 0..CELLS {
-            assert_eq!(pixels_in(&grid, cell), 1, "cell {cell}");
-        }
-    }
-
-    #[test]
-    fn a_remainder_gives_the_first_runs_one_extra_pixel() {
-        let sizes = runs_of(&Grid::from_pixel_count(23));
-        assert_eq!(sizes[..2], [2, 1]);
-        assert!(sizes[2..].iter().all(|size| *size == 1));
-    }
-
-    #[test]
-    fn a_small_tree_has_empty_cells_and_they_are_not_lit() {
-        let grid = Grid::from_pixel_count(30);
-        let lit = grid.lit_cells();
-        assert!(lit.iter().count() <= 30);
-        assert!(
-            lit.iter()
-                .all(|cell| pixels_in(&grid, usize::from(cell)) > 0)
-        );
-        assert!(lit.iter().count() < CELLS);
     }
 }

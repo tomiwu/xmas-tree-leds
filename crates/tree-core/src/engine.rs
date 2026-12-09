@@ -417,8 +417,7 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
     fn apply_game(&mut self, command: Command) {
         match command {
             Command::GameStart(kind) => {
-                let pixels = usize::from(self.config.pixel_count);
-                self.game.start(kind, pixels, self.now_ms);
+                self.game.start(kind, &self.positions, self.now_ms);
             }
             Command::GameStop => self.game.stop(),
             other => self.apply_control(other),
@@ -1097,7 +1096,7 @@ mod tests {
     }
 
     #[test]
-    fn the_game_grid_does_not_use_the_positions() {
+    fn the_game_grid_comes_from_the_positions() {
         let frame_for = |positions: &[PixelPos]| {
             let mut engine = Engine::new(FakeSink::default(), FakeStore::default(), positions);
             engine.set_config(Config::default()).unwrap();
@@ -1106,8 +1105,13 @@ mod tests {
             engine.tick(T0 + 1);
             last_frame(&engine).to_vec()
         };
-        let flat = std::vec![PixelPos::new(1, 2, 3); 500];
-        assert_eq!(frame_for(&default_positions(500)), frame_for(&flat));
+        // All pixels in one place are in one cell: they have one colour.
+        let flat = frame_for(&std::vec![PixelPos::new(1, 2, 3); 500]);
+        assert!(flat.iter().all(|p| *p == flat[0]));
+        // A tree has a lit snake and a dark rest.
+        let tree = frame_for(&default_positions(500));
+        assert!(tree.contains(&Rgb::BLACK));
+        assert!(tree.iter().any(|p| *p != Rgb::BLACK));
     }
 
     #[test]
