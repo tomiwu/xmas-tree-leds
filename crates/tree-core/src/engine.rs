@@ -15,6 +15,7 @@ use crate::net_info::NetInfo;
 use crate::playlist::Playlist;
 use crate::ports::{KvStore, PixelSink, StoreError};
 use crate::power::{effective_percent, limit_power};
+use crate::prog_run::Programs;
 use crate::remote_state::RemoteState;
 use crate::scan::{Scan, ScanPhase, fill_frame};
 use crate::schedule::{Schedule, ScheduleStatus, load_schedule};
@@ -23,6 +24,7 @@ use crate::spiral::Positions;
 use crate::storage::{CONFIG_LEN, decode_config, encode_config};
 
 mod look;
+mod prog;
 mod remote;
 mod schedule;
 mod settings;
@@ -204,17 +206,20 @@ pub struct Engine<S: PixelSink, K: KvStore> {
     remote: RemoteState,
     /// The Wi-Fi state and the station IP address that the main loop wrote last.
     network: NetInfo,
+    /// The saved programs of the program language.
+    programs: Programs,
 }
 
 impl<S: PixelSink, K: KvStore> Engine<S, K> {
     /// Make an engine. It loads the `Config` from `store`. It uses at most
     /// `MAX_PIXELS` of `positions`.
-    pub fn new(sink: S, store: K, positions: &[PixelPos]) -> Self {
+    pub fn new(sink: S, mut store: K, positions: &[PixelPos]) -> Self {
         let config = load_config(&store);
         let auth = Auth::load(&store);
         let schedule = load_schedule(&store);
         let look = load_look(&store);
         let frame = Frame::new(usize::from(config.pixel_count)).unwrap_or_default();
+        let programs = Programs::load(&mut store, 0);
         let mut engine = Self {
             sink,
             store,
@@ -238,6 +243,7 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
             restart_pending: false,
             remote: RemoteState::default(),
             network: NetInfo::default(),
+            programs,
         };
         engine
             .positions
@@ -368,6 +374,7 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
 
     fn set_effect(&mut self, name: &str) -> Result<(), ParseError> {
         self.effect = find_effect(name).ok_or(ParseError::UnknownEffect)?;
+        self.programs.stop();
         self.playlist.restart(self.now_ms);
         Ok(())
     }
@@ -488,7 +495,9 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
             self.frame.fill(Rgb::BLACK);
             return;
         }
-        if self.game.phase() == GamePhase::Off {
+        if self.game.phase() != GamePhase::Off {
+            self.game.draw(&mut self.frame);
+        } else if !self.render_program(now_ms) {
             render(
                 &mut self.frame,
                 &self.positions,
@@ -496,8 +505,6 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
                 effect_seconds(now_ms),
                 &self.params,
             );
-        } else {
-            self.game.draw(&mut self.frame);
         }
         self.limit_output(self.brightness, now_ms);
     }

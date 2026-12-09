@@ -160,6 +160,11 @@ impl Vm {
         }
     }
 
+    /// Set the number of pixels (the value `pixelCount`).
+    pub fn set_pixel_count(&mut self, count: usize) {
+        self.pixel_count = count as f32;
+    }
+
     /// The steps since the VM was made. The speed test uses it.
     pub fn steps(&self) -> u64 {
         self.steps

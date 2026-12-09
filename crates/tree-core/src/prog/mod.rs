@@ -74,6 +74,8 @@ pub enum ErrorKind {
     NestTooDeep,
     /// An assignment to a built-in value, for example `PI = 3`.
     ReadOnly,
+    /// The start code failed in the VM. Line and column are 0.
+    Fault,
 }
 
 /// A compile error with its place in the source. Line and column start at 1.
@@ -269,5 +271,13 @@ impl Program {
     /// True when the source has `beforeRender`.
     pub fn has_before(&self) -> bool {
         self.has_before
+    }
+
+    /// A program that fails in the VM at each pixel. Tests of the revert use it.
+    #[cfg(test)]
+    pub(crate) fn broken() -> Self {
+        let mut prog = Self::default();
+        let _ = prog.code[Part::Render as usize].push(Op::new(OpCode::Pop, 0));
+        prog
     }
 }

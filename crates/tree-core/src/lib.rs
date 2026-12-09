@@ -34,6 +34,7 @@ pub mod playlist;
 pub mod ports;
 pub mod power;
 pub mod prog;
+pub mod prog_run;
 pub mod remote;
 pub mod remote_cfg;
 pub mod remote_link;
