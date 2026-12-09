@@ -11,7 +11,29 @@ export interface EffectParams {
   seed?: number;
   speed?: number;
   brightness?: number;
+  /** Source text of a program (docs/program.md). 2048 bytes or less after the app makes it one line. */
+  program?: string;
+  /** `run` starts the saved program again. `clear` deletes it. */
+  programAction?: string;
 }
+
+// The longest program in bytes (the firmware limit `SOURCE_MAX`).
+export const PROGRAM_MAX = 2048;
+
+// Make a program one line: the envelope has no line breaks. The language has
+// no strings, thus `//` always starts a comment. Block comments go first, so
+// that a `//` in a block comment does not cut its end. The tree reports an
+// open `/*` as an error.
+export function oneLine(source: string): string {
+  return source
+    .replace(/\/\*[\s\S]*?\*\//g, " ")
+    .replace(/\/\/[^\n]*/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+const isProgram = (v: unknown) =>
+  typeof v === "string" && /^[\x20-\x7e\t\r\n]*$/.test(v) && oneLine(v).length > 0 && oneLine(v).length <= PROGRAM_MAX;
 
 type Rule = [key: keyof EffectParams, valid: (value: unknown) => boolean, line: (value: never) => string];
 
@@ -30,6 +52,8 @@ const RULES: Rule[] = [
   ["seed", isInt(0, 4294967295), (v: number) => `seed ${v}`],
   ["speed", isInt(0, 100), (v: number) => `speed ${v}`],
   ["brightness", isInt(0, 100), (v: number) => `brightness ${v}`],
+  ["program", isProgram, (v: string) => `prog set ${oneLine(v)}`],
+  ["programAction", (v) => v === "run" || v === "clear", (v: string) => `prog ${v}`],
 ];
 
 function lineFor(rule: Rule, params: Record<string, unknown>): string[] {

@@ -24,7 +24,7 @@ const RETRY_GAP_MS = 10_000;
 const RETRY_KEY = "retry:time";
 const FRAME_FIELDS = [
   "t", "seq", "result", "effect", "brightness", "speed", "scale_mm", "seed", "palette",
-  "color_a", "color_b", "on", "uptime_s", "fw",
+  "color_a", "color_b", "prog", "on", "uptime_s", "fw",
 ];
 
 // Keep only known fields with small plain values. The socket is public.

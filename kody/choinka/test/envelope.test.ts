@@ -37,9 +37,9 @@ test("parseKey reads 64 hex characters and hides a bad value", () => {
   assert.throws(() => parseKey(undefined), { code: "bad_key" });
 });
 
-test("the allow list takes the 11 commands", () => {
-  assert.equal(ALLOWED.length, 11);
-  for (const command of ["on", "off", "effect fire", "brightness 60", "speed 5", "color a ff0000", "scale 900", "seed 7", "palette warm", "auto 30", "status"]) {
+test("the allow list takes the 12 commands", () => {
+  assert.equal(ALLOWED.length, 12);
+  for (const command of ["on", "off", "effect fire", "brightness 60", "speed 5", "color a ff0000", "scale 900", "seed 7", "palette warm", "auto 30", "status", "prog clear"]) {
     assertAllowed(command);
   }
 });
@@ -53,7 +53,7 @@ test("the allow list refuses other commands", () => {
 test("the allow list refuses a bad text or a long command", () => {
   assert.throws(() => assertAllowed("on\npixels 10"), { code: "bad_command" });
   assert.throws(() => assertAllowed(" on"), { code: "bad_command" });
-  assert.throws(() => assertAllowed(`effect ${"a".repeat(200)}`), { code: "bad_command" });
+  assert.throws(() => assertAllowed(`effect ${"a".repeat(2060)}`), { code: "bad_command" });
   assert.throws(() => assertAllowed(5 as unknown as string), { code: "bad_command" });
 });
 

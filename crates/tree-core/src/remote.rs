@@ -25,11 +25,11 @@ pub const COUNTER_KEY: &str = "remote_ctr";
 /// The key id that the board uses now.
 pub const KEY_ID: u8 = 1;
 
-/// The longest command in bytes.
-pub const COMMAND_MAX: usize = 200;
+/// The longest command in bytes: `prog set ` and a program of `SOURCE_MAX` bytes.
+pub const COMMAND_MAX: usize = crate::prog::SOURCE_MAX + 16;
 
-/// The longest envelope in bytes.
-pub const ENVELOPE_MAX: usize = 320;
+/// The longest envelope in bytes: the command and at most 120 bytes of fields.
+pub const ENVELOPE_MAX: usize = COMMAND_MAX + 120;
 
 /// The highest key id.
 const KEY_ID_MAX: u8 = 99;
@@ -528,7 +528,7 @@ mod tests {
     #[test]
     fn the_limits_of_the_lengths_hold() {
         let long = "a".repeat(COMMAND_MAX + 1);
-        let mut out = [0u8; 400];
+        let mut out = [0u8; ENVELOPE_MAX + 100];
         assert_eq!(
             seal_envelope(1, 1, &long, &KEY_B, &mut out),
             Err(CommandTooLong)
@@ -583,5 +583,14 @@ mod tests {
         fn sealed_text_always_opens(counter in 1..=u64::MAX, command in "[!-~]([ -~]{0,198}[!-~])?") {
             prop_assert_eq!(open_new(&seal(1, counter, &command)), Ok(counter));
         }
+    }
+
+    #[test]
+    fn a_program_of_the_largest_size_fits_in_one_envelope() {
+        let program = "function render3D(i, x, y, z) { rgb(1, 0, 0) }";
+        let filler = " ;".repeat((crate::prog::SOURCE_MAX - program.len()) / 2);
+        let command = format!("prog set {program}{filler}");
+        assert!(command.len() <= COMMAND_MAX);
+        assert_eq!(open_new(&seal(1, 1, &command)), Ok(1));
     }
 }

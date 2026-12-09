@@ -25,8 +25,10 @@ use tree_core::remote_state::RemoteState;
 use crate::http::SharedEngine;
 use crate::nvs::NvsStore;
 
-/// The stack of the remote task in bytes. The buffers are on the heap.
-const STACK: usize = 8192;
+/// The stack of the remote task in bytes. The buffers are on the heap. A
+/// `prog set` command compiles a program on this stack (parser nesting up to
+/// `tree_core::prog::NEST_MAX`), thus it has 16 KB.
+const STACK: usize = 16384;
 
 /// The stack of the task of the WebSocket client. The TLS handshake needs it.
 const CLIENT_STACK: usize = 8192;
