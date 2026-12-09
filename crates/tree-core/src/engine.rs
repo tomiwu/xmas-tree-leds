@@ -17,6 +17,7 @@ use crate::power::{effective_percent, limit_power};
 use crate::remote_state::RemoteState;
 use crate::scan::{Scan, ScanPhase, fill_frame};
 use crate::schedule::{Schedule, ScheduleStatus, load_schedule};
+use crate::speed::speed_from_percent;
 use crate::spiral::Positions;
 use crate::storage::{CONFIG_LEN, decode_config, encode_config};
 
@@ -28,17 +29,15 @@ mod settings;
 /// The key of the saved `Config` in the `KvStore`.
 pub const CONFIG_KEY: &str = "config";
 
-/// The effect cycles in each second at speed 100.
-const MAX_SPEED: f32 = 1.0;
-
-const DEFAULT_SPEED: u8 = 25;
+/// The default slider position. It gives 0.25 cycles each second (`speed_from_percent`).
+const DEFAULT_SPEED: u8 = 70;
 
 /// The estimated current of one channel at value 255, in milliamperes. This is
 /// an estimate for a WS2811 pixel. Tomasz measures the real value in issue 31.
 const MA_PER_CHANNEL_FULL: u16 = 20;
 
-/// The engine wraps the time at this period. At the speed percent `p`, an
-/// effect does `p * MAX_SPEED` cycles in the period. This is a whole number,
+/// The engine wraps the time at this period. At each slider position, an
+/// effect does a whole number of cycles in the period (`speed_from_percent`),
 /// thus the wrap gives no jump. A small time keeps the `f32` precision high.
 /// Without the wrap, the time step becomes more than one frame after some days.
 const TIME_WRAP_MS: u64 = 100_000;
@@ -360,7 +359,7 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
 
     fn set_speed(&mut self, percent: u8) {
         self.speed = percent.min(100);
-        self.params.speed = f32::from(self.speed) / 100.0 * MAX_SPEED;
+        self.params.speed = speed_from_percent(self.speed);
     }
 
     fn set_effect(&mut self, name: &str) -> Result<(), ParseError> {
