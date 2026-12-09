@@ -4,7 +4,7 @@
 use super::Engine;
 use crate::command::{Command, ParseError};
 use crate::map::{clear_map, default_positions};
-use crate::net::CREDENTIALS_KEY;
+use crate::net::{CREDENTIALS_KEY, Credentials, save_credentials};
 use crate::ports::{KvStore, PixelSink};
 
 impl<S: PixelSink, K: KvStore> Engine<S, K> {
@@ -30,6 +30,7 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
 
     fn apply_switch_setting(&mut self, command: Command) -> Option<Result<(), ParseError>> {
         match command {
+            Command::Wifi(credentials) => Some(self.set_wifi(credentials)),
             Command::Captive(on) => Some(self.change_config(|c| c.captive_portal = on)),
             Command::SnakeWalls(on) => Some(self.change_config(|c| c.snake_walls = on)),
             other => self.apply_look(other),
@@ -62,6 +63,14 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
     /// `take_restart_request`). It then makes the hotspot.
     fn forget_wifi(&mut self) -> Result<(), ParseError> {
         self.store.remove(CREDENTIALS_KEY)?;
+        self.restart_pending = true;
+        Ok(())
+    }
+
+    /// Save the home Wi-Fi data. The caller restarts the controller (see
+    /// `take_restart_request`). It then tries to join the network.
+    fn set_wifi(&mut self, credentials: Credentials) -> Result<(), ParseError> {
+        save_credentials(&mut self.store, &credentials)?;
         self.restart_pending = true;
         Ok(())
     }
@@ -223,6 +232,35 @@ mod tests {
         let mut engine = engine();
         engine.store.fail = true;
         engine.execute_line("forget wifi").unwrap_err();
+        assert!(!engine.take_restart_request());
+    }
+
+    #[test]
+    fn wifi_saves_the_credentials_and_asks_for_a_restart() {
+        let mut engine = engine();
+        assert!(!engine.take_restart_request());
+        engine.execute_line("wifi IoT secret pass").unwrap();
+        let saved = crate::net::load_credentials(&engine.store).unwrap();
+        assert_eq!((saved.ssid(), saved.password()), ("IoT", "secret pass"));
+        assert!(engine.take_restart_request());
+        assert!(!engine.take_restart_request());
+    }
+
+    #[test]
+    fn a_failed_wifi_does_not_restart_and_a_bad_wifi_saves_nothing() {
+        let mut engine = engine();
+        engine.store.fail = true;
+        assert_eq!(
+            engine.execute_line("wifi IoT secret-pass"),
+            Err(ParseError::StoreFailed)
+        );
+        assert!(!engine.take_restart_request());
+        engine.store.fail = false;
+        assert_eq!(
+            engine.execute_line("wifi IoT short"),
+            Err(ParseError::BadPassword)
+        );
+        assert!(!engine.store.entries.contains_key(CREDENTIALS_KEY));
         assert!(!engine.take_restart_request());
     }
 }

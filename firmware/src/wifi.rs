@@ -76,6 +76,13 @@ impl EspWifiControl {
         Ok(())
     }
 
+    /// Return the IPv4 address of the station, or `None` when it has none yet.
+    pub fn station_ip(&self) -> Option<[u8; 4]> {
+        let info = self.wifi.wifi().sta_netif().get_ip_info().ok()?;
+        let octets = info.ip.octets();
+        (octets != [0; 4]).then_some(octets)
+    }
+
     fn try_start_station(&mut self, credentials: &Credentials) -> Result<(), EspError> {
         self.apply(&station_config(credentials)?)?;
         self.wifi.wifi_mut().connect()

@@ -2,6 +2,7 @@
 //! The remote task reads the same records with its own store handle.
 
 use super::{Engine, Status};
+use crate::net_info::NetInfo;
 use crate::ports::{KvStore, PixelSink};
 use crate::remote_cfg::{RemoteCfgError, load_key, load_url, set_key, set_url};
 use crate::remote_state::RemoteState;
@@ -20,6 +21,16 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
     /// Write the state of the remote link. The remote task calls this when the state changes.
     pub fn set_remote_state(&mut self, state: RemoteState) {
         self.remote = state;
+    }
+
+    /// Write the Wi-Fi state and the station IP address. The main loop calls this when the state changes.
+    pub fn set_network(&mut self, network: NetInfo) {
+        self.network = network;
+    }
+
+    /// Return the Wi-Fi state and the station IP address.
+    pub fn network(&self) -> NetInfo {
+        self.network
     }
 
     /// Return the status for the page and the `status` command. The remote state

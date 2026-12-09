@@ -26,6 +26,7 @@ pub mod grid;
 pub mod look;
 pub mod map;
 pub mod net;
+pub mod net_info;
 pub mod order;
 pub mod ota;
 pub mod playlist;
@@ -71,6 +72,7 @@ pub use net::{
     HotspotPassword, NetError, RETRY_INTERVAL_MS, STATION_TIMEOUT_MS, WifiControl, WifiManager,
     WifiState, load_credentials, load_hotspot_password, save_credentials, save_hotspot_password,
 };
+pub use net_info::{Ip, NetInfo};
 pub use order::ColorOrder;
 pub use ota::{
     BootAction, CHIP_ID_ESP32, CHIP_ID_ESP32S3, CHUNK_LEN, OtaError, OtaWriter, SLOT_MAX, Update,

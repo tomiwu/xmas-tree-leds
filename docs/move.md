@@ -14,6 +14,7 @@ All settings are in the control page. Open the page, then open **Settings**. Eac
 | Current limit | `current <ma>` | 100 to 60000 | The power limiter keeps the current under this value. |
 | Captive portal | `captive on`, `captive off` | `on`, `off` | In hotspot mode, the tree answers every DNS name with `192.168.4.1`. It redirects unknown pages to `/`. A phone then shows the "sign in" page. The default is `on`. |
 | Forget map | `forget map` | - | The tree uses the computed spiral again. |
+| Join Wi-Fi | `wifi <ssid> <password>` | SSID: one word | The tree saves the data and restarts. It tries the network for 20 seconds. Then the hotspot `Choinka` comes back if it fails. |
 | Forget Wi-Fi | `forget wifi` | - | The tree deletes the home Wi-Fi data and restarts. It makes the hotspot `Choinka`. |
 
 The firmware saves each setting in flash. A power cycle keeps it.

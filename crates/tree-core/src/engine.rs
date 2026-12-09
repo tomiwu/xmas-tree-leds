@@ -11,6 +11,7 @@ use crate::frame::{Frame, FrameError, MAX_PIXELS, PixelPos};
 use crate::game::{Game, GameKind, GamePhase};
 use crate::look::{Look, load_look};
 use crate::map::{MapError, clear_map, default_positions, load_positions, save_map};
+use crate::net_info::NetInfo;
 use crate::playlist::Playlist;
 use crate::ports::{KvStore, PixelSink, StoreError};
 use crate::power::{effective_percent, limit_power};
@@ -201,6 +202,8 @@ pub struct Engine<S: PixelSink, K: KvStore> {
     restart_pending: bool,
     /// The state that the remote task wrote last.
     remote: RemoteState,
+    /// The Wi-Fi state and the station IP address that the main loop wrote last.
+    network: NetInfo,
 }
 
 impl<S: PixelSink, K: KvStore> Engine<S, K> {
@@ -234,6 +237,7 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
             now_ms: 0,
             restart_pending: false,
             remote: RemoteState::default(),
+            network: NetInfo::default(),
         };
         engine
             .positions

@@ -131,7 +131,7 @@ pub struct FakeWifi {
 
 impl WifiControl for FakeWifi {
     fn start_station(&mut self, credentials: &Credentials) {
-        self.calls.push(WifiCall::Station(credentials.clone()));
+        self.calls.push(WifiCall::Station(*credentials));
     }
 
     fn start_hotspot(&mut self) {
