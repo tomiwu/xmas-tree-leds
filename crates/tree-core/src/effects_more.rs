@@ -45,12 +45,12 @@ const CANDY_STRIPES: f32 = 4.0;
 const CANDY_RED: Rgb = Rgb::new(255, 0, 0);
 
 /// Return a number from 0 to 1 (not 1) for a hash.
-fn unit_hash(hash: u32) -> f32 {
+pub(crate) fn unit_hash(hash: u32) -> f32 {
     (hash >> 8) as f32 / 16_777_216.0
 }
 
 /// Return a hash of the seed and the position.
-fn position_hash(pos: Vec3, seed: u32) -> u32 {
+pub(crate) fn position_hash(pos: Vec3, seed: u32) -> u32 {
     let hash = mix32(seed, pos.x as i32 as u32);
     let hash = mix32(hash, pos.y as i32 as u32);
     mix32(hash, pos.z as i32 as u32)

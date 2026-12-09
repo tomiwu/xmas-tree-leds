@@ -7,6 +7,7 @@
 use core::f32::consts::TAU;
 
 use crate::color::{Hsv, Rgb, hsv_to_rgb};
+pub use crate::effects_fireworks::fireworks;
 pub use crate::effects_more::{aurora, candy, fire, snow, sweep, twinkle};
 use crate::frame::{Frame, PixelPos};
 use crate::vec3::Vec3;
@@ -57,7 +58,7 @@ pub struct Effect {
 }
 
 /// All effects. The command language uses the names.
-pub static EFFECTS: [Effect; 12] = [
+pub static EFFECTS: [Effect; 13] = [
     Effect {
         name: "solid",
         func: solid,
@@ -105,6 +106,10 @@ pub static EFFECTS: [Effect; 12] = [
     Effect {
         name: "candy",
         func: candy,
+    },
+    Effect {
+        name: "fireworks",
+        func: fireworks,
     },
 ];
 
@@ -270,8 +275,8 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn table_has_twelve_unique_names() {
-        let names: [&str; 12] = core::array::from_fn(|i| EFFECTS[i].name);
+    fn table_has_thirteen_unique_names() {
+        let names: [&str; 13] = core::array::from_fn(|i| EFFECTS[i].name);
         assert_eq!(
             names,
             [
@@ -286,7 +291,8 @@ pub(crate) mod tests {
                 "twinkle",
                 "aurora",
                 "sweep",
-                "candy"
+                "candy",
+                "fireworks"
             ]
         );
     }
@@ -300,7 +306,7 @@ pub(crate) mod tests {
             names.push(effect.name);
         }
         assert_eq!(names[0], "rainbow_height");
-        assert_eq!(names[EFFECTS.len() - 2], "candy");
+        assert_eq!(names[EFFECTS.len() - 2], "fireworks");
         assert_eq!(names[EFFECTS.len() - 1], "rainbow_height");
         assert!(!names.contains(&"solid"));
     }

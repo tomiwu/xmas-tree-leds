@@ -17,6 +17,7 @@ pub mod command;
 pub mod config;
 pub mod dns;
 pub mod effect;
+mod effects_fireworks;
 mod effects_more;
 pub mod engine;
 pub mod frame;
