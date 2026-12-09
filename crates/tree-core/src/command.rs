@@ -9,6 +9,7 @@ use crate::effect::find_effect;
 use crate::frame::MAX_PIXELS;
 use crate::game::GameKind;
 use crate::look::{CUSTOM, Palette, SCALE_MAX_MM, SCALE_MIN_MM, find_palette};
+use crate::net::{Credentials, NetError};
 use crate::order::ColorOrder;
 use crate::playlist::MAX_AUTO_SECONDS;
 use crate::ports::StoreError;
@@ -23,7 +24,7 @@ pub enum Slot {
     B,
 }
 
-/// A command for the engine.
+/// A command for the engine. The `Debug` text of `Wifi` does not show the password.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
     On,
@@ -57,6 +58,8 @@ pub enum Command {
     ForgetMap,
     /// Delete the saved Wi-Fi data. The tree restarts and makes the hotspot.
     ForgetWifi,
+    /// Save the home Wi-Fi data. The tree restarts and tries to join the network.
+    Wifi(Credentials),
     /// Start a game. A game that runs ends. The new game replaces it.
     GameStart(GameKind),
     /// Turn the snake.
@@ -119,6 +122,10 @@ pub enum ParseError {
     UnknownPalette,
     /// The engine could not save the change in the store.
     StoreFailed,
+    /// The Wi-Fi name is empty or longer than 32 bytes.
+    BadSsid,
+    /// The Wi-Fi password is not empty and not between 8 and 63 bytes.
+    BadPassword,
 }
 
 impl From<StoreError> for ParseError {
@@ -127,10 +134,23 @@ impl From<StoreError> for ParseError {
     }
 }
 
+impl From<NetError> for ParseError {
+    fn from(error: NetError) -> Self {
+        match error {
+            NetError::SsidLength => Self::BadSsid,
+            NetError::PasswordLength => Self::BadPassword,
+            NetError::Store(_) => Self::StoreFailed,
+        }
+    }
+}
+
 type Words<'a> = SplitWhitespace<'a>;
 
 /// Parse one line of text into a command.
 pub fn parse(line: &str) -> Result<Command, ParseError> {
+    if let Some(rest) = after_word(line, "wifi") {
+        return parse_wifi(rest);
+    }
     let mut words = line.split_whitespace();
     let name = words.next().ok_or(ParseError::Empty)?;
     let command = parse_word(name, &mut words)?;
@@ -138,6 +158,25 @@ pub fn parse(line: &str) -> Result<Command, ParseError> {
         Some(_) => Err(ParseError::ExtraArgument),
         None => Ok(command),
     }
+}
+
+/// Return the text after the first word of `line` when that word is `word`.
+fn after_word<'a>(line: &'a str, word: &str) -> Option<&'a str> {
+    let rest = line.trim_start().strip_prefix(word)?;
+    (rest.is_empty() || rest.starts_with(char::is_whitespace)).then_some(rest)
+}
+
+/// Parse `<ssid> <password>`. The SSID is one word. The password is the rest of
+/// the line, so it can hold spaces. A missing password means an open network.
+/// Only the line end (CR, LF) is cut from the password.
+fn parse_wifi(rest: &str) -> Result<Command, ParseError> {
+    let rest = rest.trim_start();
+    let (ssid, password) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+    if ssid.is_empty() {
+        return Err(ParseError::MissingArgument);
+    }
+    let password = password.trim_end_matches(['\r', '\n']);
+    Ok(Command::Wifi(Credentials::new(ssid, password)?))
 }
 
 fn parse_word(name: &str, words: &mut Words) -> Result<Command, ParseError> {
@@ -706,5 +745,56 @@ mod tests {
             let line = std::format!("brightness {value}");
             prop_assert_eq!(parse(&line), Ok(Command::Brightness(value)));
         }
+    }
+
+    fn wifi(ssid: &str, password: &str) -> Command {
+        Command::Wifi(Credentials::new(ssid, password).unwrap())
+    }
+
+    #[test]
+    fn the_wifi_command_takes_one_word_and_the_rest_of_the_line() {
+        assert_eq!(
+            parse("wifi IoT secret-pass"),
+            Ok(wifi("IoT", "secret-pass"))
+        );
+        assert_eq!(parse("  wifi   IoT   a b  c"), Ok(wifi("IoT", "  a b  c")));
+        assert_eq!(
+            parse("wifi IoT pass word 1\r\n"),
+            Ok(wifi("IoT", "pass word 1"))
+        );
+    }
+
+    #[test]
+    fn the_wifi_command_allows_an_open_network() {
+        assert_eq!(parse("wifi guest"), Ok(wifi("guest", "")));
+        assert_eq!(parse("wifi guest "), Ok(wifi("guest", "")));
+        assert_eq!(parse("wifi guest\n"), Ok(wifi("guest", "")));
+    }
+
+    #[test]
+    fn the_wifi_command_checks_its_arguments() {
+        for (line, error) in [
+            ("wifi", ParseError::MissingArgument),
+            ("wifi   ", ParseError::MissingArgument),
+            ("wifi IoT short", ParseError::BadPassword),
+            (
+                "wifi IoT 123456789012345678901234567890123456789012345678901234567890abcd",
+                ParseError::BadPassword,
+            ),
+            (
+                "wifi 123456789012345678901234567890123 password1",
+                ParseError::BadSsid,
+            ),
+        ] {
+            assert_eq!(parse(line), Err(error), "{line}");
+        }
+        assert_eq!(parse("wifinet"), Err(ParseError::UnknownCommand));
+    }
+
+    #[test]
+    fn the_debug_text_of_the_wifi_command_has_no_password() {
+        let text = std::format!("{:?}", parse("wifi IoT very-secret-1").unwrap());
+        assert!(text.contains("IoT"));
+        assert!(!text.contains("very-secret-1"));
     }
 }

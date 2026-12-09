@@ -69,16 +69,44 @@ fn parse_hotspot_password(password: &str) -> Option<HotspotPassword> {
 
 /// The SSID and the password of the home Wi-Fi.
 /// The `Debug` output does not show the password, so a log cannot show it.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Credentials {
-    ssid: String<SSID_MAX>,
-    password: String<PASSWORD_MAX>,
+    ssid: Text<SSID_MAX>,
+    password: Text<PASSWORD_MAX>,
+}
+
+/// A short text in a fixed buffer. It is `Copy`, so a command can hold it.
+/// The unused bytes are zero, so two equal texts are equal as values.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Text<const N: usize> {
+    len: u8,
+    bytes: [u8; N],
+}
+
+impl<const N: usize> Text<N> {
+    /// Copy `text`. Return `None` when it is longer than `N` bytes.
+    fn new(text: &str) -> Option<Self> {
+        let mut bytes = [0u8; N];
+        bytes
+            .get_mut(..text.len())?
+            .copy_from_slice(text.as_bytes());
+        Some(Self {
+            len: u8::try_from(text.len()).ok()?,
+            bytes,
+        })
+    }
+
+    fn as_str(&self) -> &str {
+        let used = self.bytes.get(..usize::from(self.len)).unwrap_or_default();
+        // `new` copied valid UTF-8 text.
+        core::str::from_utf8(used).unwrap_or_default()
+    }
 }
 
 impl core::fmt::Debug for Credentials {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("Credentials")
-            .field("ssid", &self.ssid)
+            .field("ssid", &self.ssid())
             .finish_non_exhaustive()
     }
 }
@@ -93,24 +121,24 @@ impl Credentials {
             return Err(NetError::PasswordLength);
         }
         Ok(Self {
-            ssid: String::try_from(ssid).map_err(|_| NetError::SsidLength)?,
-            password: String::try_from(password).map_err(|_| NetError::PasswordLength)?,
+            ssid: Text::new(ssid).ok_or(NetError::SsidLength)?,
+            password: Text::new(password).ok_or(NetError::PasswordLength)?,
         })
     }
 
     pub fn ssid(&self) -> &str {
-        &self.ssid
+        self.ssid.as_str()
     }
 
     pub fn password(&self) -> &str {
-        &self.password
+        self.password.as_str()
     }
 
     /// Write the credentials to `out`: one length byte and the SSID, then one
     /// length byte and the password. Return the number of bytes.
     fn encode(&self, out: &mut [u8; CREDENTIALS_LEN]) -> usize {
-        let ssid = self.ssid.as_bytes();
-        let password = self.password.as_bytes();
+        let ssid = self.ssid().as_bytes();
+        let password = self.password().as_bytes();
         let password_at = 1 + ssid.len();
         let end = password_at + 1 + password.len();
         out[0] = ssid.len() as u8;
@@ -206,6 +234,16 @@ impl WifiState {
     /// Return true when the hotspot runs (or must run) in this state.
     pub fn is_hotspot(self) -> bool {
         matches!(self, Self::NoCredentials | Self::Hotspot { .. })
+    }
+
+    /// The name in the state JSON.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::NoCredentials => "none",
+            Self::Connecting { .. } => "connecting",
+            Self::Connected => "connected",
+            Self::Hotspot { .. } => "hotspot",
+        }
     }
 }
 
@@ -483,9 +521,9 @@ mod tests {
         assert!(matches!(states[3], WifiState::Hotspot { .. }));
         for mut manager in managers {
             wifi.calls.clear();
-            manager.set_credentials(other.clone(), 500_000, &mut wifi);
+            manager.set_credentials(other, 500_000, &mut wifi);
             assert_eq!(manager.state(), WifiState::Connecting { since_ms: 500_000 });
-            assert_eq!(wifi.calls, [WifiCall::Station(other.clone())]);
+            assert_eq!(wifi.calls, [WifiCall::Station(other)]);
         }
     }
 
@@ -617,5 +655,23 @@ mod tests {
         let credentials = credentials();
         assert_eq!(credentials.ssid(), "home");
         assert_eq!(credentials.password(), "secret-pass");
+    }
+
+    #[test]
+    fn each_wifi_state_has_a_name() {
+        assert_eq!(WifiState::NoCredentials.name(), "none");
+        assert_eq!(WifiState::Connecting { since_ms: 1 }.name(), "connecting");
+        assert_eq!(WifiState::Connected.name(), "connected");
+        assert_eq!(WifiState::Hotspot { retry_at_ms: 1 }.name(), "hotspot");
+    }
+
+    #[test]
+    fn equal_credentials_are_equal_and_the_debug_text_has_no_password() {
+        let one = Credentials::new("home", "secret-pass").unwrap();
+        assert_eq!(one, Credentials::new("home", "secret-pass").unwrap());
+        assert_ne!(one, Credentials::new("home", "secret-pas2").unwrap());
+        assert_ne!(one, Credentials::new("hom", "secret-pass").unwrap());
+        let text = std::format!("{one:?}");
+        assert!(text.contains("home") && !text.contains("secret"));
     }
 }

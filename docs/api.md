@@ -82,6 +82,10 @@ Connection rules:
 
 `POST /api/cmd` also takes these commands: `pixels <n>`, `order <name>`, `data <khz>`, `current <ma>`, `captive on|off`, `forget map` and `forget wifi`. The state has the fields `order`, `data_khz` and `current_ma`. See [move.md](move.md) for the ranges and the steps.
 
+`POST /api/cmd` also takes `wifi <ssid> <password>`. The SSID is one word (1 to 32 bytes, no spaces). The password is the rest of the line, so it can hold spaces. It is empty or 8 to 63 bytes. An empty password means an open network. The tree saves the data and restarts after 1 second. It tries the station for 20 seconds. If the station does not connect, the hotspot `Choinka` comes back. A wrong length gives status 400 with `BadSsid` or `BadPassword`. The answer, the log and the `Debug` text never show the password. The relay may not send this command.
+
+The state has the fields `wifi` and `ip`. `wifi` is `none` (no saved data), `connecting`, `connected` or `hotspot`. `ip` is the station IP address while `wifi` is `connected`. Otherwise it is an empty text.
+
 ## Look commands
 
 `POST /api/cmd` takes these commands. They change the look of the built-in effects.

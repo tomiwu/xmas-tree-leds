@@ -23,8 +23,8 @@ use esp_idf_svc::sntp::EspSntp;
 use esp_idf_svc::sys::{EspError, uxTaskGetStackHighWaterMark};
 use esp_idf_svc::wifi::{BlockingWifi, EspWifi};
 use tree_core::{
-    Engine, STACK_WARN_BYTES, Validation, WifiManager, WifiState, is_healthy, is_stack_low,
-    load_credentials, load_hotspot_password,
+    Engine, NetInfo, STACK_WARN_BYTES, Validation, WifiManager, WifiState, is_healthy,
+    is_stack_low, load_credentials, load_hotspot_password,
 };
 
 use crate::nvs::NvsStore;
@@ -105,7 +105,14 @@ fn main() -> Result<(), EspError> {
     if let Err(error) = captive::start_dns(&engine) {
         log::warn!("dns: the captive portal is not available: {error}");
     }
+    // The state JSON shows the Wi-Fi state and the station IP address.
+    let publish = |state: WifiState, radio: &EspWifiControl| {
+        let network = NetInfo::new(state, radio.station_ip());
+        let mut engine = engine.lock().unwrap_or_else(PoisonError::into_inner);
+        engine.set_network(network);
+    };
     let mut state = manager.state();
+    publish(state, &radio);
     online.store(state == WifiState::Connected, Ordering::Relaxed);
     log::info!("wifi: {state:?}");
     log_free_stack();
@@ -123,19 +130,20 @@ fn main() -> Result<(), EspError> {
             }
             sntp = Some(started);
         }
-        // "forget wifi" deletes the credentials. The restart then makes the hotspot.
+        // "forget wifi" and "wifi" change the credentials. The restart then starts the station or the hotspot.
         let forgot_wifi = {
             let mut engine = engine.lock().unwrap_or_else(PoisonError::into_inner);
             engine.apply_wall_clock(&SystemClock);
             engine.take_restart_request()
         };
         if ota::restart_requested() || forgot_wifi {
-            log::info!("restart: new firmware or forgotten Wi-Fi");
+            log::info!("restart: new firmware or changed Wi-Fi data");
             std::thread::sleep(RESTART_DELAY);
             esp_idf_svc::hal::reset::restart();
         }
         if manager.state() != state {
             state = manager.state();
+            publish(state, &radio);
             online.store(state == WifiState::Connected, Ordering::Relaxed);
             captive::set_hotspot_active(state.is_hotspot());
             log::info!("wifi: {state:?}");

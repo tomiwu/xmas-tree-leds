@@ -33,6 +33,7 @@ use crate::effect::EFFECTS;
 use crate::engine::{Engine, Reply, Status, hex};
 use crate::game::GameKind;
 use crate::map::{MAP_MAX, MapError};
+use crate::net_info::NetInfo;
 use crate::ota::OtaError;
 use crate::ports::{KvStore, PixelSink};
 use crate::remote_cfg::RemoteCfgError;
@@ -299,6 +300,7 @@ fn write_state(
     pixels: usize,
     now_ms: u64,
     remote: (bool, bool),
+    network: NetInfo,
 ) -> fmt::Result {
     write!(
         w,
@@ -326,7 +328,7 @@ fn write_state(
         w,
         concat!(
             r#"],"pixels":{},"order":"{}","data_khz":{},"current_ma":{},"#,
-            r#""scale_mm":{},"seed":{},"palette":"{}","time_ms":{},"#,
+            r#""scale_mm":{},"seed":{},"palette":"{}","time_ms":{},"wifi":"{}","ip":"{}","#,
             r#""remote_url_set":{},"remote_key_set":{},"remote":"{}"}}"#
         ),
         pixels,
@@ -337,6 +339,8 @@ fn write_state(
         status.seed,
         status.palette,
         now_ms,
+        network.wifi.name(),
+        network.ip,
         remote.0,
         remote.1,
         status.remote,
@@ -351,6 +355,7 @@ fn state<'a, S: PixelSink, K: KvStore>(engine: &Engine<S, K>, out: &'a mut Buffe
         engine.frame().pixels().len(),
         engine.now_ms(),
         engine.remote_flags(),
+        engine.network(),
     );
     reply(200, JSON, written, out)
 }
@@ -594,6 +599,7 @@ mod tests {
     use super::*;
     use crate::config::Config;
     use crate::frame::{MAX_PIXELS, PixelPos};
+    use crate::net::WifiState;
     use crate::remote_state::RemoteState;
     use crate::storage::{encode_positions, positions_len};
     use crate::testing::{FakeSink, FakeStore};
@@ -687,6 +693,7 @@ mod tests {
                 r#""game":"off","play":"none","lives":0,"score":0,"schedule":"none","walls":"off","#,
                 r#""effects":[{}],"pixels":3,"order":"rgb","data_khz":800,"#,
                 r#""current_ma":2000,"scale_mm":1000,"seed":0,"palette":"custom","time_ms":0,"#,
+                r#""wifi":"none","ip":"","#,
                 r#""remote_url_set":false,"remote_key_set":false,"remote":"off"}}"#
             ),
             EFFECTS[0].name,
@@ -1092,7 +1099,8 @@ mod tests {
                 &Config::default(),
                 3,
                 0,
-                (false, false)
+                (false, false),
+                NetInfo::default()
             )
             .is_err()
         );
@@ -1449,5 +1457,43 @@ mod tests {
         let mut buf = [0u8; 4];
         let result = read_body(|_: &mut [u8]| Err::<usize, _>("closed"), &mut buf);
         assert_eq!(result, Err("closed"));
+    }
+
+    #[test]
+    fn the_state_shows_the_wifi_state_and_the_station_address() {
+        let mut engine = engine();
+        let state = get(&mut engine, "/api/state").2;
+        assert!(state.contains(r#""wifi":"none","ip":"","#));
+        let ip = Some([192, 168, 7, 21]);
+        for (wifi, name, shown) in [
+            (WifiState::Connecting { since_ms: 5 }, "connecting", ""),
+            (WifiState::Connected, "connected", "192.168.7.21"),
+            (WifiState::Hotspot { retry_at_ms: 9 }, "hotspot", ""),
+        ] {
+            engine.set_network(NetInfo::new(wifi, ip));
+            let state = get(&mut engine, "/api/state").2;
+            let expected = std::format!(r#""wifi":"{name}","ip":"{shown}","#);
+            assert!(state.contains(&expected), "{state}");
+        }
+    }
+
+    #[test]
+    fn the_wifi_command_answers_without_the_password() {
+        let mut engine = engine();
+        let (status, body) = post(&mut engine, "wifi IoT very-secret-1");
+        assert_eq!(status, 200);
+        assert!(body.contains(r#""effect""#) && !body.contains("very-secret-1"));
+        assert!(engine.take_restart_request());
+        let (status, body) = post(
+            &mut engine,
+            "wifi IoT very-secret-1-but-a-very-long-text-that-is-more-than-sixty-three-bytes",
+        );
+        assert_eq!(status, 400);
+        assert_eq!(body, r#"{"error":"BadPassword"}"#);
+        let (status, body) = post(&mut engine, "wifi");
+        assert_eq!(
+            (status, body.as_str()),
+            (400, r#"{"error":"MissingArgument"}"#)
+        );
     }
 }
