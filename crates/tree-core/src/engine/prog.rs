@@ -1,7 +1,7 @@
 //! The program commands of the engine. The rules are in `prog_run`.
 
-use super::Engine;
-use crate::command::ParseError;
+use super::{Engine, Reply};
+use crate::command::{ParseError, ProgCommand};
 use crate::ports::{KvStore, PixelSink, StoreError};
 use crate::prog_run::ProgStatus;
 
@@ -35,6 +35,32 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
     /// The frame watchdog: the firmware reports the time of each frame in microseconds.
     pub fn report_frame_us(&mut self, us: u32) {
         self.programs.report_frame_us(&mut self.store, us);
+    }
+
+    /// Do a `prog` command.
+    pub(super) fn execute_prog(&mut self, command: ProgCommand<'_>) -> Result<Reply, ParseError> {
+        match command {
+            ProgCommand::List => Ok(Reply::Status(self.shown_status())),
+            other => self.change_prog(other).map(|()| Reply::Done),
+        }
+    }
+
+    fn change_prog(&mut self, command: ProgCommand<'_>) -> Result<(), ParseError> {
+        match command {
+            ProgCommand::Set(text) => self.set_program(text).map(drop),
+            ProgCommand::Run => self
+                .run_program()
+                .then_some(())
+                .ok_or(ParseError::NoProgram),
+            ProgCommand::Clear => self.clear_program().map_err(ParseError::from),
+            ProgCommand::List => Ok(()),
+        }
+    }
+
+    /// Copy the source of the saved program into `buf`. Return its length, or
+    /// `None` when no program is saved.
+    pub fn program_source(&self, buf: &mut [u8]) -> Option<usize> {
+        self.store.get(self.programs.source_key()?, buf)
     }
 
     /// Render the frame with the program. Return `false` when no program runs.
@@ -115,5 +141,46 @@ mod tests {
         engine.tick(T0_FOR_TESTS);
         assert_eq!(engine.program_status().state, ProgState::Pending);
         engine.report_frame_us(10);
+    }
+}
+
+#[cfg(test)]
+mod command_tests {
+    use crate::command::ParseError;
+    use crate::engine::Reply;
+    use crate::prog_run::ProgState;
+    use crate::testing::{FakeSink, FakeStore};
+
+    type TestEngine = crate::engine::Engine<FakeSink, FakeStore>;
+
+    const SRC: &str = "function render3D(i, x, y, z) {\n  hsv(z, 1, 1)\n}";
+
+    fn engine() -> TestEngine {
+        TestEngine::new(FakeSink::default(), FakeStore::default(), &[])
+    }
+
+    #[test]
+    fn prog_commands_set_list_run_and_clear() {
+        let mut engine = engine();
+        assert_eq!(engine.execute_line("prog run"), Err(ParseError::NoProgram));
+        let line = std::format!("prog set {SRC}");
+        assert_eq!(engine.execute_line(&line), Ok(Reply::Done));
+        let Ok(Reply::Status(status)) = engine.execute_line("prog list") else {
+            panic!("no status");
+        };
+        assert_eq!(status.program.state, ProgState::Pending);
+        let text = std::format!("{status}");
+        assert!(text.contains(" prog=pending:"), "{text}");
+        let mut buf = [0u8; 128];
+        let len = engine.program_source(&mut buf).unwrap();
+        assert_eq!(&buf[..len], SRC.as_bytes());
+        engine.execute_line("effect fire").unwrap();
+        assert_eq!(engine.execute_line("prog run"), Ok(Reply::Done));
+        assert_eq!(engine.execute_line("prog clear"), Ok(Reply::Done));
+        assert_eq!(engine.program_source(&mut buf), None);
+        assert!(matches!(
+            engine.execute_line("prog set x"),
+            Err(ParseError::Program(_))
+        ));
     }
 }

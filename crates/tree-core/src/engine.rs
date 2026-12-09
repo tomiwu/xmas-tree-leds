@@ -15,7 +15,7 @@ use crate::net_info::NetInfo;
 use crate::playlist::Playlist;
 use crate::ports::{KvStore, PixelSink, StoreError};
 use crate::power::{effective_percent, limit_power};
-use crate::prog_run::Programs;
+use crate::prog_run::{ProgStatus, Programs};
 use crate::remote_state::RemoteState;
 use crate::scan::{Scan, ScanPhase, fill_frame};
 use crate::schedule::{Schedule, ScheduleStatus, load_schedule};
@@ -76,6 +76,8 @@ pub struct Status {
     pub seed: u32,
     /// The palette name, or `custom`.
     pub palette: &'static str,
+    /// The state of the saved program.
+    pub program: ProgStatus,
     /// The state of the remote link.
     pub remote: RemoteState,
 }
@@ -110,7 +112,7 @@ impl fmt::Display for Status {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "power={} effect={} brightness={} speed={} a={} b={} auto={} scan={} game={} score={} schedule={} walls={} scale={} seed={} palette={} remote={}",
+            "power={} effect={} brightness={} speed={} a={} b={} auto={} scan={} game={} score={} schedule={} walls={} scale={} seed={} palette={} prog={} remote={}",
             on_off(self.on),
             self.effect,
             self.brightness,
@@ -126,6 +128,7 @@ impl fmt::Display for Status {
             self.scale_mm,
             self.seed,
             self.palette,
+            self.program,
             self.remote,
         )
     }
@@ -363,6 +366,7 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
             scale_mm: self.look.scale_mm,
             seed: self.look.seed,
             palette: self.look.palette_name(),
+            program: self.programs.status(),
             remote: self.remote,
         }
     }
@@ -448,6 +452,9 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
 
     /// Parse one line of text and do the command.
     pub fn execute_line(&mut self, line: &str) -> Result<Reply, ParseError> {
+        if let Some(command) = crate::command::parse_prog(line) {
+            return self.execute_prog(command?);
+        }
         self.execute(crate::command::parse(line)?)
     }
 
@@ -668,7 +675,7 @@ mod tests {
         ] {
             engine.set_remote_state(state);
             let text = std::format!("{}", engine.status());
-            assert!(text.ends_with(&std::format!(" remote={}", state.name())));
+            assert!(text.ends_with(&std::format!(" prog=none remote={}", state.name())));
         }
     }
 
@@ -689,7 +696,7 @@ mod tests {
         };
         assert_eq!(
             std::format!("{status}"),
-            "power=on effect=breathe brightness=70 speed=40 a=ffffff b=00ff10 auto=off scan=lead_off game=off score=0 schedule=none walls=off scale=1000 seed=0 palette=custom remote=off"
+            "power=on effect=breathe brightness=70 speed=40 a=ffffff b=00ff10 auto=off scan=lead_off game=off score=0 schedule=none walls=off scale=1000 seed=0 palette=custom prog=none remote=off"
         );
         assert!(engine.status().scanning);
         engine.execute_line("scan stop").unwrap();
@@ -1043,7 +1050,7 @@ mod tests {
         assert_eq!(game_status(&engine), GamePhase::Playing);
         assert!(last_frame(&engine).iter().any(|p| p.g > 0 && p.r == 0));
         assert!(std::format!("{}", engine.status()).ends_with(
-            "game=playing score=0 schedule=none walls=off scale=1000 seed=0 palette=custom remote=off"
+            "game=playing score=0 schedule=none walls=off scale=1000 seed=0 palette=custom prog=none remote=off"
         ));
     }
 

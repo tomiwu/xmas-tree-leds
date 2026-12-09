@@ -132,7 +132,7 @@ mod tests {
         assert!(shown.on);
         assert_eq!(std::format!("{}", shown.schedule), "18:00-23:00/no-time");
         assert!(std::format!("{shown}").ends_with(
-            "schedule=18:00-23:00/no-time walls=off scale=1000 seed=0 palette=custom remote=off"
+            "schedule=18:00-23:00/no-time walls=off scale=1000 seed=0 palette=custom prog=none remote=off"
         ));
         clock.set(at(12, 0));
         engine.apply_wall_clock(&clock);
