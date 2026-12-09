@@ -1,8 +1,8 @@
 //! The 3D preview. It runs the same `Engine` as the controller, so the frame is the same.
 
 use tree_core::{
-    Config, Engine, Frame, KvStore, MAX_PIXELS, PixelPos, PixelSink, Rgb, SpiralParams, StoreError,
-    Vec3, decode_positions, spiral_positions,
+    Config, Engine, Frame, KvStore, MAX_PIXELS, ParseError, PixelPos, PixelSink, Rgb, SpiralParams,
+    StoreError, Vec3, decode_positions, spiral_positions,
 };
 use wasm_bindgen::prelude::*;
 
@@ -143,6 +143,16 @@ impl Preview {
         self.engine.execute_line(line).is_ok()
     }
 
+    /// Compile and start a program, the same as `prog set` on the tree. Return
+    /// an empty text when it runs, else the error with its line and column.
+    pub fn program(&mut self, source: &str) -> String {
+        match self.engine.set_program(source) {
+            Ok(_) => String::new(),
+            Err(ParseError::Program(error)) => crate::program::error_text(error),
+            Err(error) => format!("{error:?}"),
+        }
+    }
+
     /// Render the frame for the time `now_ms`. It is the time of the tree since its boot.
     pub fn tick(&mut self, now_ms: f64) {
         self.engine.tick(now_ms.max(0.0) as u64);
@@ -247,6 +257,24 @@ mod tests {
         let points = normalise(&square());
         assert!(points.iter().all(|p| p.length() <= 1.0 + 1e-6));
         assert!(points.iter().any(|p| p.length() > 0.99));
+    }
+
+    #[test]
+    fn a_program_draws_the_preview_on_the_map() {
+        let mut preview = Preview::new(&map_of(&square()), 3);
+        assert_eq!(
+            preview.program("function render3D(i, x, y, z) { rgb(x, 0, z) }"),
+            ""
+        );
+        preview.tick(T0);
+        assert_eq!(preview.frame_bytes(), [0, 0, 0, 255, 0, 0, 128, 0, 255]);
+        assert_eq!(
+            preview.program("var a = b"),
+            "UnknownName at line 1, column 9"
+        );
+        assert!(preview.run("prog clear"));
+        let too_long = " ".repeat(tree_core::prog::SOURCE_MAX + 1);
+        assert_eq!(preview.program(&too_long), "TooLong at line 1, column 1");
     }
 
     #[test]
