@@ -137,10 +137,11 @@ The tree can play Snake and Breakout. One game runs at a time. `POST /api/cmd` t
 - With walls off, the columns wrap around the tree. A snake that leaves column 0 to the left appears in the last column. The reverse also works.
 - With walls on, a move that leaves the grid in any direction ends the game.
 - The walls command does not end a running game. The new setting applies at the next move. `game snake start` uses the saved setting.
-- The grid models an ideal tree: a cone with 22 vertical runs of lights. The runs are serpentine (up, down, up, and so on). One run is one column. Pixel 0 is at the base of run 0.
-- The grid uses only the pixel count. It does not use the camera map or the computed spiral.
-- Each pixel lights with its cell. With 220 pixels or more, each cell has pixels.
-- The food goes only on a cell that has pixels. On a small tree, some cells have no pixels. The snake is dark in these cells.
+- The grid comes from the pixel positions: the camera map, or the computed spiral when no map is saved. It does not use the pixel index, thus the wiring does not matter.
+- A column is a sector of the tree, seen from above. Column 0 starts at the +X axis. The columns rise counter-clockwise. Seen from the -Y side, a move to the right goes to your right. A row is a height step. The 10 rows split the height from the lowest pixel to the highest pixel of the map in equal steps. Row 0 is the base.
+- The tree takes the grid when the game starts. A new map has an effect at the next `game snake start`.
+- Each pixel lights with its cell.
+- The food goes only on a cell that has pixels. Some cells have no pixels, mostly near the tip, where the tree is narrow. The snake is dark in these cells.
 - The snake is green with a white head. The food is orange. After a game over, the snake is red. `game snake start` starts a new game.
 - The snake moves faster when it is longer.
 - The brightness, `on` and `off` do not end the game. Any other command ends it.
@@ -154,9 +155,9 @@ The tree can play Snake and Breakout. One game runs at a time. `POST /api/cmd` t
 - `game breakout left` and `game breakout right` move the paddle one cell at once. They also set a hold in that direction. While the hold is set, the paddle moves one cell every 120 ms. `game breakout release` clears the hold.
 - `game breakout stop` ends the game. The tree shows the effect again. `game snake stop` also ends a Breakout game. `game breakout stop` also ends a Snake game.
 - A move command for the other game does nothing. For example, `game snake up` does nothing while Breakout runs. `game breakout left` does nothing while Snake runs.
-- Breakout uses the same 22 by 10 grid as Snake. It uses the pixel count only. The paddle has three cells in row 0. The blocks fill the four top rows, on the cells that have pixels. The ball goes up from the paddle. The player has 3 lives.
+- Breakout uses the same 22 by 10 grid as Snake. It uses the pixel positions. The paddle has three cells in row 0. The blocks fill the four top rows, on the cells that have pixels. The ball goes up from the paddle. The player has 3 lives.
 - The paddle is blue and the ball is white. The blocks have one colour for each row. After `over`, the paddle and the ball are red. After `won`, they are green.
-- With fewer than 220 pixels, some cells have no pixels. A tree that has no pixel in the top rows has no blocks. Then the game is `won` at the start.
+- A tree that has no pixel in the top rows has no blocks. Then the game is `won` at the start.
 - The ball is faster when the player breaks more blocks. `score` is the number of broken blocks. `lives` is the number of lives that remain. `lives` is 0 when Breakout does not run.
 - The brightness, `on` and `off` do not end the game. Any other command ends it, as in Snake.
 

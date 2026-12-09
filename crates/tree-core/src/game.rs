@@ -6,7 +6,7 @@ use core::fmt;
 use crate::breakout::{Breakout, BreakoutPhase};
 use crate::breakout_game::{self, PADDLE_STEP_MS};
 use crate::color::Rgb;
-use crate::frame::Frame;
+use crate::frame::{Frame, PixelPos};
 use crate::grid::Grid;
 use crate::snake::{Dir, Snake};
 
@@ -98,10 +98,10 @@ pub struct Game {
 }
 
 impl Game {
-    /// Start a new game of `kind` at `now_ms`. The grid uses the pixel count.
+    /// Start a new game of `kind` at `now_ms`. The grid uses the pixel `positions`.
     /// A game that runs ends. Thus the new game replaces it.
-    pub fn start(&mut self, kind: GameKind, pixel_count: usize, now_ms: u64) {
-        self.grid = Grid::from_pixel_count(pixel_count);
+    pub fn start(&mut self, kind: GameKind, positions: &[PixelPos], now_ms: u64) {
+        self.grid = Grid::from_positions(positions);
         let seed = now_ms as u32;
         match kind {
             GameKind::Snake => self.snake = Snake::new(seed, self.grid.lit_cells()),
@@ -249,13 +249,31 @@ impl Game {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::grid::COLS;
+    use crate::grid::{CELLS, COLS};
 
     const PIXELS: usize = 300;
 
+    /// A tree with `PIXELS` pixels. Each cell has at least one pixel.
+    fn tree() -> std::vec::Vec<PixelPos> {
+        cell_tree(PIXELS)
+    }
+
+    /// A tree with `count` pixels. The pixel `i` is in the middle of cell `i % CELLS`.
+    fn cell_tree(count: usize) -> std::vec::Vec<PixelPos> {
+        (0..count)
+            .map(|i| {
+                let (col, row) = ((i % CELLS) % COLS, (i % CELLS) / COLS);
+                let turns = (col as f32 + 0.5) / COLS as f32;
+                let angle = turns * core::f32::consts::TAU;
+                let (x, y) = (500.0 * libm::cosf(angle), 500.0 * libm::sinf(angle));
+                PixelPos::new(x as i16, y as i16, (row * 100) as i16)
+            })
+            .collect()
+    }
+
     fn started() -> Game {
         let mut game = Game::default();
-        game.start(GameKind::Snake, PIXELS, 1000);
+        game.start(GameKind::Snake, &tree(), 1000);
         game
     }
 
@@ -303,7 +321,7 @@ mod tests {
         let head = game.snake.head();
         game.tick(1_000_000, false);
         assert_eq!(game.snake.head(), head);
-        game.start(GameKind::Snake, PIXELS, 2_000_000);
+        game.start(GameKind::Snake, &tree(), 2_000_000);
         assert_eq!(game.phase(), GamePhase::Playing);
         assert_eq!(game.score(), 0);
     }
@@ -314,7 +332,7 @@ mod tests {
         game.stop();
         game.turn(Dir::Up);
         assert_eq!(game.snake.next, Dir::Right);
-        game.start(GameKind::Snake, PIXELS, 0);
+        game.start(GameKind::Snake, &tree(), 0);
         game.turn(Dir::Up);
         assert_eq!(game.snake.next, Dir::Up);
     }
@@ -345,7 +363,7 @@ mod tests {
     fn the_food_is_visible_on_a_small_tree() {
         for now in 0..30 {
             let mut game = Game::default();
-            game.start(GameKind::Snake, 60, now);
+            game.start(GameKind::Snake, &cell_tree(60), now);
             let mut frame = Frame::new(60).unwrap();
             game.draw(&mut frame);
             assert!(frame.pixels().contains(&FOOD), "start at {now}");
@@ -416,7 +434,7 @@ mod tests {
     /// Start Breakout at an even time. Then the ball goes to the right.
     fn breakout() -> Game {
         let mut game = Game::default();
-        game.start(GameKind::Breakout, PIXELS, 1000);
+        game.start(GameKind::Breakout, &tree(), 1000);
         game
     }
 
@@ -521,9 +539,9 @@ mod tests {
     #[test]
     fn a_new_game_replaces_the_running_game() {
         let mut game = started();
-        game.start(GameKind::Breakout, PIXELS, 2000);
+        game.start(GameKind::Breakout, &tree(), 2000);
         assert_eq!(game.kind(), Some(GameKind::Breakout));
-        game.start(GameKind::Snake, PIXELS, 3000);
+        game.start(GameKind::Snake, &tree(), 3000);
         assert_eq!(game.kind(), Some(GameKind::Snake));
         assert_eq!(game.lives(), 0);
     }
