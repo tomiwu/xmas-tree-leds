@@ -180,3 +180,198 @@ test("an unknown or missing remote value shows offline", () => {
   assert.equal(remoteLine("broken"), "Remote: offline");
   assert.equal(remoteLine(undefined), "Remote: offline");
 });
+
+// ---------------------------------------------------------------------------
+// Map import on the page (issues 122 and 123). The tests use a small page
+// stand-in with elements, a confirm dialog and a fake tree.
+
+const SCAN2_JSON = fileOf({ positions: Array.from({ length: 800 }, (_, i) => [i - 400, 0, i]) });
+
+/** A fake tree. `pixels` is its count, `routes` can replace the answer of one request. */
+function fakeTree(pixels, routes = {}) {
+  const tree = { pixels, map: null, posts: 0 };
+  tree.fetch = async (path, options = {}) => {
+    const method = options.method || "GET";
+    const key = method + " " + path;
+    if (routes[key]) return routes[key](options);
+    if (key === "GET /api/state") return jsonReply(200, { pixels: tree.pixels });
+    if (key === "POST /api/map") {
+      tree.posts += 1;
+      tree.map = new Uint8Array(options.body);
+      return jsonReply(200, { ok: true });
+    }
+    if (key === "GET /api/map") return { ok: true, status: 200, arrayBuffer: async () => tree.map.buffer.slice(0) };
+    return jsonReply(404, { error: "not found" });
+  };
+  return tree;
+}
+
+function jsonReply(status, data) {
+  return { ok: status < 400, status, json: async () => data };
+}
+
+function textReply(status, text) {
+  return {
+    ok: status < 400,
+    status,
+    json: async () => JSON.parse(text),
+  };
+}
+
+/** Load a new copy of the page. `answer` is the answer of the confirm dialog. */
+function loadPage(tree, answer = true) {
+  const nodes = {};
+  const node = (id) => (nodes[id] ||= { textContent: "", value: "", dataset: {}, classList: { toggle() {} }, setAttribute() {}, addEventListener() {} });
+  const confirms = [];
+  const context = {
+    document: { getElementById: node, createElement: () => stub, querySelectorAll: () => [] },
+    fetch: (...args) => tree.fetch(...args),
+    setInterval: () => 0,
+    setTimeout: () => 0,
+    localStorage: { getItem: () => null },
+    window: stub,
+    TextDecoder,
+    confirm: (text) => {
+      confirms.push(text);
+      return answer;
+    },
+  };
+  vm.createContext(context);
+  vm.runInContext(readFileSync(new URL("./app.js", import.meta.url), "utf8"), context);
+  return { context, confirms, out: () => node("map-out").textContent };
+}
+
+const mapFile = (text, name = "choinka-map.json") => ({
+  name,
+  arrayBuffer: async () => new TextEncoder().encode(text).buffer,
+});
+
+/** Import a file and give the result line of the page. */
+async function importOn(loaded, file) {
+  await loaded.context.importMap(file);
+  return loaded.out();
+}
+
+/** Import a file. Show the error in the result line, as `onImportMap` does. Return the result line. */
+async function failed(loaded, file) {
+  try {
+    await loaded.context.importMap(file);
+  } catch (error) {
+    loaded.context.say("map-out", "Import failed: " + error.message);
+  }
+  return loaded.out();
+}
+
+test("import uses the pixel count of the tree now, not the old count of the page", async () => {
+  const tree = fakeTree(800);
+  const loaded = loadPage(tree);
+  vm.runInContext("pixelCount = 750", loaded.context);
+  assert.equal(await importOn(loaded, mapFile(SCAN2_JSON)), "The map is replaced (800 positions).");
+  assert.equal(tree.posts, 1);
+});
+
+test("import works when the page has no state yet", async () => {
+  const tree = fakeTree(800);
+  const loaded = loadPage(tree);
+  vm.runInContext("pixelCount = 0", loaded.context);
+  assert.equal(await importOn(loaded, mapFile(SCAN2_JSON)), "The map is replaced (800 positions).");
+  assert.equal(tree.posts, 1);
+});
+
+test("import stops when the tree does not answer the state request", async () => {
+  const tree = fakeTree(800, { "GET /api/state": () => Promise.reject(new TypeError("Failed to fetch")) });
+  const loaded = loadPage(tree);
+  assert.equal(await failed(loaded, mapFile(SCAN2_JSON)), "Import failed: No answer from the tree.");
+  assert.equal(tree.posts, 0);
+});
+
+test("a file with another count tells the user to set the pixel count first", async () => {
+  const tree = fakeTree(750);
+  const loaded = loadPage(tree);
+  assert.equal(
+    await failed(loaded, mapFile(SCAN2_JSON)),
+    "Import failed: The file has 800 positions. The tree has 750 pixels. Set the pixel count to 800 in Settings, Pixels, then import again. A new count deletes the saved map."
+  );
+  assert.equal(tree.posts, 0);
+});
+
+test("cancel in the confirm dialog shows that the map is not changed", async () => {
+  const tree = fakeTree(800);
+  const loaded = loadPage(tree, false);
+  assert.equal(await importOn(loaded, mapFile(SCAN2_JSON)), "Import cancelled. The map of the tree is not changed.");
+  assert.equal(tree.posts, 0);
+  assert.equal(loaded.confirms.length, 1);
+});
+
+test("a 401 on the upload asks for the API token", async () => {
+  const tree = fakeTree(800, { "POST /api/map": () => jsonReply(401, { error: "Unauthorized" }) });
+  const loaded = loadPage(tree);
+  assert.equal(await failed(loaded, mapFile(SCAN2_JSON)), "Import failed: The tree needs the API token. Enter it in Settings, API token.");
+});
+
+test("a network error on the upload says to check the Wi-Fi of the tree", async () => {
+  const tree = fakeTree(800, { "POST /api/map": () => Promise.reject(new TypeError("Failed to fetch")) });
+  const loaded = loadPage(tree);
+  assert.equal(
+    await failed(loaded, mapFile(SCAN2_JSON)),
+    "Import failed: No answer from the tree. Check that the phone is on the Wi-Fi of the tree."
+  );
+});
+
+test("an answer that is not JSON gives a plain message", async () => {
+  const tree = fakeTree(800, { "POST /api/map": () => textReply(200, "<html>portal</html>") });
+  const loaded = loadPage(tree);
+  assert.equal(await failed(loaded, mapFile(SCAN2_JSON)), "Import failed: The tree sent an answer that is not valid.");
+});
+
+test("the binary map file tells the user to choose the JSON file", async () => {
+  const tree = fakeTree(2);
+  const loaded = loadPage(tree);
+  const binary = { name: "choinka-map.bin", arrayBuffer: async () => bytesOf(RECORD_HEX).buffer };
+  assert.equal(await failed(loaded, binary), "Import failed: This is the binary map. Choose the JSON map file (choinka-map.json).");
+  assert.equal(tree.posts, 0);
+});
+
+test("a bad position gives the reason", async () => {
+  const loaded = loadPage(fakeTree(2));
+  const bad = fileOf({ positions: [[1, -2, 3], [1, 2.5, 3]] });
+  assert.equal(
+    await failed(loaded, mapFile(bad)),
+    "Import failed: Position 2 is not valid: each position is three whole numbers from -32768 to 32767."
+  );
+});
+
+for (const [code, status, text] of [
+  ["WrongCount", 400, "The file has another number of positions than the tree has pixels."],
+  ["BadMap", 400, "The tree refused the map. The file is damaged."],
+  ["TooLong", 413, "The map is too large for the tree."],
+  ["StoreFailed", 500, "The tree could not save the map."],
+]) {
+  test("the tree error " + code + " gives a plain message", async () => {
+    const tree = fakeTree(800, { "POST /api/map": () => jsonReply(status, { error: code }) });
+    const loaded = loadPage(tree);
+    assert.equal(await failed(loaded, mapFile(SCAN2_JSON)), "Import failed: " + text);
+  });
+}
+
+test("the page does not say replaced when the tree has another map after the upload", async () => {
+  const other = bytesOf("d0010200090009000900" + "00000000");
+  const tree = fakeTree(800, { "GET /api/map": () => ({ ok: true, status: 200, arrayBuffer: async () => other.buffer }) });
+  const loaded = loadPage(tree);
+  const result = await failed(loaded, mapFile(SCAN2_JSON));
+  assert.doesNotMatch(result, /replaced/);
+  assert.equal(result, "Import failed: The tree did not keep the map that was sent. Import the file again.");
+});
+
+test("no file chosen asks the user to choose a map file", async () => {
+  const tree = fakeTree(800);
+  const loaded = loadPage(tree);
+  assert.equal(await failed(loaded, undefined), "Import failed: Choose a map file.");
+  assert.equal(tree.posts, 0);
+});
+
+test("the state answer that is not JSON gives a plain message", async () => {
+  const tree = fakeTree(800, { "GET /api/state": () => textReply(200, "<html>") });
+  const loaded = loadPage(tree);
+  assert.equal(await failed(loaded, mapFile(SCAN2_JSON)), "Import failed: The tree sent an answer that is not valid.");
+});
