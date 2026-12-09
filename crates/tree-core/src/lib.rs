@@ -99,6 +99,7 @@ pub use storage::{
 };
 pub use vec3::Vec3;
 pub use wire::{
-    FRAME_PERIOD_MS, MAX_PULSE_TICKS, RESET_US, RMT_TICK_HZ, encode_bit, frame_airtime_us,
-    frame_period_ms, render_step, reset_ticks,
+    FRAME_PERIOD_MS, MAX_PULSE_TICKS, RESET_US, RMT_TICK_HZ, bit_word, encode_bit, encode_frame,
+    frame_airtime_us, frame_period_ms, frame_words, frame_words_len, render_step, reset_ticks,
+    reset_word, rmt_word,
 };
