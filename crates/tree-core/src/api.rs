@@ -36,14 +36,17 @@ use crate::map::{MAP_MAX, MapError};
 use crate::net_info::NetInfo;
 use crate::ota::OtaError;
 use crate::ports::{KvStore, PixelSink};
+use crate::prog::{ProgError, SOURCE_MAX};
+use crate::prog_run::{IdHex, ProgStatus};
 use crate::remote_cfg::RemoteCfgError;
 use crate::storage::{StorageError, encode_positions};
 
 /// The path of the firmware update. The host program streams this body to `ota::receive`.
 pub const OTA_PATH: &str = "/api/ota";
 
-/// The longest command body in bytes. A command is one short line.
-pub const MAX_BODY: usize = 1024;
+/// The longest command body in bytes. A command is one short line. The
+/// longest is `prog set <source>` with a source of `SOURCE_MAX` bytes.
+pub const MAX_BODY: usize = SOURCE_MAX + 64;
 
 /// The longest request body in bytes. A map upload is the longest body.
 pub const MAX_UPLOAD: usize = MAP_MAX;
@@ -58,6 +61,7 @@ const HTML: &str = "text/html; charset=utf-8";
 const CSS: &str = "text/css; charset=utf-8";
 const JS: &str = "text/javascript; charset=utf-8";
 const WASM: &str = "application/wasm";
+const TEXT: &str = "text/plain; charset=utf-8";
 
 /// The HTTP method of a request.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -292,6 +296,23 @@ fn write_effects(w: &mut impl fmt::Write) -> fmt::Result {
     Ok(())
 }
 
+/// The program fields of `/api/state`. An id is empty when it is not set.
+struct ProgJson(ProgStatus);
+
+impl fmt::Display for ProgJson {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let p = self.0;
+        write!(
+            f,
+            r#""prog":"{}","prog_id":"{}","prog_good":"{}","prog_failed":"{}","#,
+            p.state.name(),
+            IdHex(p.id),
+            IdHex(p.good),
+            IdHex(p.failed),
+        )
+    }
+}
+
 /// Write the state as JSON. It has the effect list so that the page can show it.
 fn write_state(
     w: &mut impl fmt::Write,
@@ -328,7 +349,7 @@ fn write_state(
         w,
         concat!(
             r#"],"pixels":{},"order":"{}","data_khz":{},"current_ma":{},"#,
-            r#""scale_mm":{},"seed":{},"palette":"{}","time_ms":{},"wifi":"{}","ip":"{}","#,
+            r#""scale_mm":{},"seed":{},"palette":"{}","time_ms":{},"wifi":"{}","ip":"{}",{}"#,
             r#""remote_url_set":{},"remote_key_set":{},"remote":"{}"}}"#
         ),
         pixels,
@@ -341,6 +362,7 @@ fn write_state(
         now_ms,
         network.wifi.name(),
         network.ip,
+        ProgJson(status.program),
         remote.0,
         remote.1,
         status.remote,
@@ -395,8 +417,36 @@ fn bad_command(error: ParseError, out: &mut Buffer) -> Response<'_> {
     } else {
         400
     };
-    let written = write!(out, r#"{{"error":"{error:?}"}}"#);
+    let written = match error {
+        ParseError::Program(e) => write_prog_error(out, e),
+        _ => write!(out, r#"{{"error":"{error:?}"}}"#),
+    };
     reply(status, JSON, written, out)
+}
+
+/// A compile error with its kind and its place.
+fn write_prog_error(out: &mut Buffer, e: ProgError) -> fmt::Result {
+    write!(
+        out,
+        r#"{{"error":"Program","kind":"{:?}","line":{},"col":{}}}"#,
+        e.kind, e.line, e.col
+    )
+}
+
+/// The source of the saved program as text, or 404.
+fn prog_get<'a, S: PixelSink, K: KvStore>(
+    engine: &Engine<S, K>,
+    out: &'a mut Buffer,
+) -> Response<'a> {
+    let found = out.fill(|bytes| {
+        engine
+            .program_source(bytes)
+            .ok_or(StorageError::BufferTooSmall)
+    });
+    match found {
+        Ok(()) => Response::bytes(200, TEXT, out.as_slice()),
+        Err(_) => Response::bytes(404, JSON, br#"{"error":"NoProgram"}"#),
+    }
 }
 
 /// Return the command line. A long body or a body that is not UTF-8 gives `None`.
@@ -490,6 +540,7 @@ fn read_api<'a, S: PixelSink, K: KvStore>(
     match (method, path) {
         (Method::Get, "/api/state") => state(engine, out),
         (Method::Get, "/api/frame") => frame(engine, out),
+        (Method::Get, "/api/prog") => prog_get(engine, out),
         _ => other(method, path),
     }
 }
@@ -694,6 +745,7 @@ mod tests {
                 r#""effects":[{}],"pixels":3,"order":"rgb","data_khz":800,"#,
                 r#""current_ma":2000,"scale_mm":1000,"seed":0,"palette":"custom","time_ms":0,"#,
                 r#""wifi":"none","ip":"","#,
+                r#""prog":"none","prog_id":"","prog_good":"","prog_failed":"","#,
                 r#""remote_url_set":false,"remote_key_set":false,"remote":"off"}}"#
             ),
             EFFECTS[0].name,
@@ -1495,5 +1547,42 @@ mod tests {
             (status, body.as_str()),
             (400, r#"{"error":"MissingArgument"}"#)
         );
+    }
+
+    const PROG: &str = "var t\nfunction beforeRender(d) { t = time(0.1) }\nfunction render3D(i, x, y, z) { hsv(z + t, 1, 1) }";
+
+    #[test]
+    fn prog_set_through_the_api_shows_the_program_in_the_state() {
+        let mut engine = engine();
+        let (status, body) = post(&mut engine, &std::format!("prog set {PROG}"));
+        assert_eq!(status, 200);
+        assert!(body.contains(r#""prog":"pending","prog_id":""#), "{body}");
+        let (status, content_type, source) = get(&mut engine, "/api/prog");
+        assert_eq!((status, content_type, source.as_str()), (200, TEXT, PROG));
+        post(&mut engine, "prog clear");
+        let (status, _, body) = get(&mut engine, "/api/prog");
+        assert_eq!((status, body.as_str()), (404, r#"{"error":"NoProgram"}"#));
+    }
+
+    #[test]
+    fn a_compile_error_gives_the_kind_and_the_place() {
+        let (status, body) = post(&mut engine(), "prog set function render3D() {\n  hsv(1)\n}");
+        assert_eq!(status, 400);
+        assert_eq!(
+            body,
+            r#"{"error":"Program","kind":"WrongArgCount","line":2,"col":3}"#
+        );
+        let (status, body) = post(&mut engine(), "prog run");
+        assert_eq!((status, body.as_str()), (400, r#"{"error":"NoProgram"}"#));
+    }
+
+    #[test]
+    fn a_program_of_the_largest_size_fits_in_one_command() {
+        let filler = " ".repeat(SOURCE_MAX - PROG.len());
+        let (status, _) = post(&mut engine(), &std::format!("prog set {PROG}{filler}"));
+        assert_eq!(status, 200);
+        let (status, body) = post(&mut engine(), &std::format!("prog set {PROG}{filler} "));
+        assert_eq!(status, 400);
+        assert!(body.contains("TooLong"), "{body}");
     }
 }

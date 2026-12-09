@@ -54,6 +54,41 @@ pub struct ProgStatus {
     pub failed: Option<u32>,
 }
 
+impl ProgState {
+    /// The name in the status text and in `/api/state`.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Pending => "pending",
+            Self::Good => "good",
+            Self::Stopped => "stopped",
+        }
+    }
+}
+
+/// A program id as 8 hexadecimal digits. `None` gives an empty text.
+pub struct IdHex(pub Option<u32>);
+
+impl core::fmt::Display for IdHex {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self.0 {
+            Some(id) => write!(f, "{id:08x}"),
+            None => Ok(()),
+        }
+    }
+}
+
+/// The status text: the state, then the id after `:` when a program is saved.
+impl core::fmt::Display for ProgStatus {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(self.state.name())?;
+        match self.id {
+            Some(id) => write!(f, ":{id:08x}"),
+            None => Ok(()),
+        }
+    }
+}
+
 /// A compiled program and its VM.
 #[derive(Clone, Debug)]
 struct Loaded {

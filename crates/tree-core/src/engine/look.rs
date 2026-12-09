@@ -174,7 +174,7 @@ mod tests {
         assert!(
             status
                 .to_string()
-                .ends_with(" scale=500 seed=7 palette=gold remote=off")
+                .ends_with(" scale=500 seed=7 palette=gold prog=none remote=off")
         );
     }
 

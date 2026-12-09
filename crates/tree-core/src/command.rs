@@ -129,6 +129,60 @@ pub enum ParseError {
     BadPassword,
     /// The program text does not compile. The error has the place.
     Program(ProgError),
+    /// The word after `prog` is not `set`, `run`, `clear` or `list`.
+    UnknownProgAction,
+    /// `prog run` found no saved program.
+    NoProgram,
+}
+
+/// A command of the program language. The source is the rest of the line,
+/// thus it is not a `Command` (it borrows the line).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProgCommand<'a> {
+    /// `prog set <source>`: compile, save and start a program.
+    Set(&'a str),
+    /// `prog run`: start the saved program again.
+    Run,
+    /// `prog clear`: delete the saved programs.
+    Clear,
+    /// `prog list`: the answer is the state.
+    List,
+}
+
+/// Parse a `prog` line. Return `None` when the first word is not `prog`.
+pub fn parse_prog(line: &str) -> Option<Result<ProgCommand<'_>, ParseError>> {
+    let rest = after_word(line, "prog")?.trim_start();
+    Some(match after_word(rest, "set") {
+        Some(source) => prog_source(source),
+        None => prog_action(rest),
+    })
+}
+
+/// Parse `run`, `clear` or `list` with no word after it.
+fn prog_action(rest: &str) -> Result<ProgCommand<'_>, ParseError> {
+    let mut words = rest.split_whitespace();
+    let action = prog_word(words.next())?;
+    words
+        .next()
+        .map_or(Ok(action), |_| Err(ParseError::ExtraArgument))
+}
+
+fn prog_word(word: Option<&str>) -> Result<ProgCommand<'static>, ParseError> {
+    match word {
+        Some("run") => Ok(ProgCommand::Run),
+        Some("clear") => Ok(ProgCommand::Clear),
+        Some("list") => Ok(ProgCommand::List),
+        Some(_) => Err(ParseError::UnknownProgAction),
+        None => Err(ParseError::MissingArgument),
+    }
+}
+
+fn prog_source(source: &str) -> Result<ProgCommand<'_>, ParseError> {
+    let source = source.strip_prefix(char::is_whitespace).unwrap_or(source);
+    match source.trim().is_empty() {
+        true => Err(ParseError::MissingArgument),
+        false => Ok(ProgCommand::Set(source)),
+    }
 }
 
 impl From<ProgError> for ParseError {
@@ -805,5 +859,36 @@ mod tests {
         let text = std::format!("{:?}", parse("wifi IoT very-secret-1").unwrap());
         assert!(text.contains("IoT"));
         assert!(!text.contains("very-secret-1"));
+    }
+}
+
+#[cfg(test)]
+mod prog_tests {
+    use super::*;
+
+    #[test]
+    fn prog_lines_give_prog_commands() {
+        let src = "function render3D(i) {\n  rgb(1, 0, 0)\n}";
+        let line = std::format!("  prog  set {src}");
+        assert_eq!(parse_prog(&line), Some(Ok(ProgCommand::Set(src))));
+        assert_eq!(parse_prog("prog run"), Some(Ok(ProgCommand::Run)));
+        assert_eq!(parse_prog("prog clear\n"), Some(Ok(ProgCommand::Clear)));
+        assert_eq!(parse_prog("prog list"), Some(Ok(ProgCommand::List)));
+        assert_eq!(parse_prog("program run"), None);
+        assert_eq!(parse_prog("effect fire"), None);
+    }
+
+    #[test]
+    fn wrong_prog_lines_give_errors() {
+        let cases = [
+            ("prog", ParseError::MissingArgument),
+            ("prog set", ParseError::MissingArgument),
+            ("prog set  \n ", ParseError::MissingArgument),
+            ("prog stop", ParseError::UnknownProgAction),
+            ("prog run now", ParseError::ExtraArgument),
+        ];
+        for (line, error) in cases {
+            assert_eq!(parse_prog(line), Some(Err(error)), "{line}");
+        }
     }
 }
