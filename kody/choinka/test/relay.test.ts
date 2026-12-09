@@ -215,3 +215,17 @@ test("no log line and no stored value holds the key", async () => {
     assert.equal(text.includes(FAKE_KEY_HEX), false);
   }
 });
+
+test("planEffect and planRollback list the commands and send nothing", async () => {
+  const { relay, sent, storage, clock } = fakeRelay();
+  assert.deepEqual(relay.planEffect({ effect: "fire", speed: 5 }), ["effect fire", "speed 5"]);
+  const first = await relay.setEffect({ effect: "fire" });
+  clock.now += 1000;
+  await relay.setEffect({ effect: "snow" });
+  const before = { sent: sent.length, counter: storage.map.get("counter") };
+  assert.deepEqual(await relay.planRollback(), ["effect fire"]);
+  assert.deepEqual(await relay.planRollback(first), ["effect fire"]);
+  assert.deepEqual({ sent: sent.length, counter: storage.map.get("counter") }, before);
+  assert.throws(() => relay.planEffect({ speed: 500 }), { code: "bad_param" });
+  await assert.rejects(relay.planRollback("00000000-nope"), { code: "no_version" });
+});

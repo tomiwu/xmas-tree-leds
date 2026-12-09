@@ -4,12 +4,31 @@
   "description": "Relay for the xmas-tree-leds board. It signs commands and pushes them over WebSocket.",
   "type": "module",
   "private": true,
-  "engines": { "node": ">=22.18" },
-  "kody": {
-    "app": { "entry": "./src/app.ts" }
+  "engines": {
+    "node": ">=22.18"
   },
-  "realtime": { "anonymous": "two-way" },
+  "kody": {
+    "description": "Relay for the xmas-tree-leds board. It signs commands and pushes them over WebSocket.",
+    "credentials": {
+      "choinkaRemoteKey-xmas-tree-leds": {
+        "kind": "secret",
+        "description": "The 32-byte HMAC key (64 hex characters) that signs the commands for the tree board."
+      }
+    },
+    "app": {
+      "entry": "./src/app.ts",
+      "realtime": {
+        "anonymous": "two-way"
+      }
+    }
+  },
   "scripts": {
     "test": "node --experimental-strip-types --disable-warning=ExperimentalWarning --test test/*.test.ts"
+  },
+  "exports": {
+    "./setEffect": "./src/exports/setEffect.ts",
+    "./rollback": "./src/exports/rollback.ts",
+    "./status": "./src/exports/status.ts",
+    "./listEffects": "./src/exports/listEffects.ts"
   }
 }
