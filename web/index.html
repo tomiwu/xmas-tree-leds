@@ -36,6 +36,24 @@
     </form>
   </section>
 
+  <section>
+    <h2>Text layout</h2>
+    <label class="switch">Mode <select id="textmode"><option value="letters">Letters</option><option value="scroll">Scroll</option></select></label>
+    <label class="switch">Surface <select id="textsurface"><option value="front">Front</option><option value="around">Around the tree</option></select></label>
+    <h2>Size <output id="scale-out"></output></h2>
+    <input id="scale" type="range" min="200" max="2000" step="50">
+    <h2>Left and right <output id="textx-out"></output></h2>
+    <input id="textx" type="range" min="-1000" max="1000" step="50">
+    <h2>Down and up <output id="textz-out"></output></h2>
+    <input id="textz" type="range" min="-600" max="2400" step="50">
+    <h2>Scroll direction <output id="textdir-out"></output></h2>
+    <input id="textdir" type="range" min="0" max="345" step="15">
+    <p class="status">0 is left, 90 is up, 180 is right, 270 is down.</p>
+    <label class="switch">Turn the letters with the direction <input id="textspin" type="checkbox" role="switch"></label>
+    <h2>Front angle <output id="textfront-out"></output></h2>
+    <input id="textfront" type="range" min="0" max="345" step="15">
+  </section>
+
   <section id="scan">
     <h2>Map the tree</h2>
     <button id="scan-toggle" type="button">Start scan</button>

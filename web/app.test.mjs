@@ -17,7 +17,7 @@ const page = {
 };
 vm.createContext(page);
 vm.runInContext(readFileSync(new URL("./app.js", import.meta.url), "utf8"), page);
-const { crc32, mapToJson, jsonToMap, fetchMap, scoreText, scanLine, gameLine, wallsLine, wallsOn, holdAction, sendPaddle, remoteWrites, remoteLine, textLine } = page;
+const { crc32, mapToJson, jsonToMap, fetchMap, scoreText, scanLine, gameLine, wallsLine, wallsOn, holdAction, sendPaddle, remoteWrites, remoteLine, textLine, layoutLine } = page;
 
 /** The record that `encode_positions` of `tree-core` gives for these positions. Same bytes as in `map.rs`. */
 const RECORD_HEX = "d00102000100feff03002c0170fef401f98cd6ec";
@@ -392,3 +392,22 @@ test("textLine refuses an empty text and a text of more than 64 bytes", () => {
   assert.throws(() => textLine("ł".repeat(33)), /64 bytes/);
   assert.equal(textLine("ł".repeat(32)), "text " + "ł".repeat(32));
 });
+
+test("layoutLine gives the command of each text layout control", () => {
+  const values = { textmode: "scroll", textsurface: "around", scale: "700", textx: "-100", textz: "250", textdir: "90", textfront: "45", textspin: true };
+  const read = (id) => values[id];
+  assert.equal(layoutLine("textmode", read), "textmode scroll");
+  assert.equal(layoutLine("textsurface", read), "textsurface around");
+  assert.equal(layoutLine("scale", read), "scale 700");
+  assert.equal(layoutLine("textdir", read), "textdir 90");
+  assert.equal(layoutLine("textfront", read), "textfront 45");
+  assert.equal(layoutLine("textspin", read), "textspin on");
+  assert.equal(layoutLine("textspin", () => false), "textspin off");
+});
+
+test("both position controls send one textpos command with both values", () => {
+  const read = (id) => ({ textx: "-100", textz: "250" })[id];
+  assert.equal(layoutLine("textx", read), "textpos -100 250");
+  assert.equal(layoutLine("textz", read), "textpos -100 250");
+});
+

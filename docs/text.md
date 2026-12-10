@@ -4,7 +4,7 @@ The effects `text` and `text_rainbow` write a text on the front of the tree, one
 
 ## Start
 
-1. Send `effect text` (or `effect text_rainbow`). The page has a Text box and a button for this.
+1. Send `effect text` (or `effect text_rainbow`). The page has a Text box and a button for this. The page has a section "Text layout" with a mode list, a surface list, and sliders for size, left and right, down and up, scroll direction and front angle. It also has a switch to turn the letters with the direction. Each control sends the command of the same name (`textmode`, `textsurface`, `scale`, `textpos`, `textdir`, `textfront`, `textspin`).
 2. Send `text <words>`, for example `text Wesołych Świąt 🎄`. The default words are `Wesołych Świąt 🎄`.
 
 ```sh

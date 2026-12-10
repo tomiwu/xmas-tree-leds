@@ -154,8 +154,39 @@ function remoteLine(value) {
   return "Remote: " + (REMOTE_STATES.includes(value) ? value : "offline");
 }
 
+/** The number controls of the text layout: the id, the field of the state and the unit. */
+const LAYOUT_NUMBERS = [
+  ["scale", "scale_mm", " mm"],
+  ["textx", "textx", " mm"],
+  ["textz", "textz", " mm"],
+  ["textdir", "textdir", "\u00b0"],
+  ["textfront", "textfront", "\u00b0"],
+];
+
+/** Return the command for a control of the text layout. `read` gives the value of a control. */
+function layoutLine(id, read) {
+  if (id === "textx" || id === "textz") {
+    return "textpos " + read("textx") + " " + read("textz");
+  }
+  if (id === "textspin") {
+    return "textspin " + (read(id) ? "on" : "off");
+  }
+  return id + " " + read(id);
+}
+
+function showLayout(state) {
+  setValue("textmode", state.textmode);
+  setValue("textsurface", state.textsurface);
+  $("textspin").checked = state.textspin;
+  for (const [id, field, unit] of LAYOUT_NUMBERS) {
+    setValue(id, state[field]);
+    $(id + "-out").textContent = state[field] + unit;
+  }
+}
+
 function showText(state) {
   setValue("text", state.text);
+  showLayout(state);
 }
 
 function showSettings(state) {
@@ -318,6 +349,16 @@ function onSubmit(build, after) {
     event.preventDefault();
     command(build()).then((state) => state && after());
   };
+}
+
+const LAYOUT_IDS = ["textmode", "textsurface", "textspin", ...LAYOUT_NUMBERS.map((entry) => entry[0])];
+
+function readControl(id) {
+  return id === "textspin" ? $(id).checked : $(id).value;
+}
+
+function onLayout(id) {
+  return () => command(layoutLine(id, readControl));
 }
 
 const TEXT_MAX_BYTES = 64;
@@ -721,6 +762,9 @@ function bind() {
     $("color-" + slot).addEventListener("change", onColor(slot));
   }
   $("text-form").addEventListener("submit", onText);
+  for (const id of LAYOUT_IDS) {
+    $(id).addEventListener("change", onLayout(id));
+  }
   $("wifi-form").addEventListener("submit", onSubmit(wifiLine, clearPassword));
   $("pixels-form").addEventListener("submit", onSetting(askPixels, () => "pixels " + $("pixel-count").value));
   for (const name of ["order", "data", "current"]) {
