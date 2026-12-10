@@ -40,6 +40,21 @@ A picture has its own colours and is as big as a letter. It draws in from the bo
 
 The effect `emoji` shows all nine pictures in this order, then starts again. It does not use the text.
 
+## Place and size
+
+The effects `text`, `text_rainbow` and `emoji` show the text on a place of the tree. These commands set the place and the size.
+
+| Command | What it does | Default |
+|---------|--------------|---------|
+| `textpos <x_mm> <z_mm>` | Move the text from the default place: X to the right (-1000 to 1000), Z up (-600 to 2400). | `0 0` |
+| `scale <mm>` | The height of a letter in `letters` mode. | `1000` |
+| `textfront <deg>` | The side that shows the text. 0 is the -Y side. The angle turns the front around the tree, counter-clockwise seen from above. 90 is the +X side. | `0` |
+| `textsurface front\|around` | `front`: the text is on the front only. `around`: no side is dark. The letter is on the front and the rest of the tree has colour B. | `front` |
+
+The default place is on the axis of the tree, 600 mm above the base. A bigger `scale` grows the text around its centre.
+
+Small sizes: a letter below about 500 mm has only a few pixels for each stroke. The stroke is never thinner than 70 mm. Use `scale` 500 or more for text that people read from far away.
+
 ## Times
 
 At the default speed 70 each letter has this timing:
@@ -65,10 +80,23 @@ A text of 14 letters has a run of about 33 s. A picture has the same times as a 
 
 `text_rainbow` gives each letter its own hue. It does not use colour A.
 
+## Examples
+
+```sh
+curl -X POST --data 'textpos 0 400' http://<tree>/api/cmd
+curl -X POST --data 'scale 700' http://<tree>/api/cmd
+curl -X POST --data 'textsurface around' http://<tree>/api/cmd
+```
+
+To go back to the middle of the front: `textpos 0 0`, `textfront 0`, `textsurface front`, `scale 1000`.
+
+The tree saves the layout (place, front angle, surface) in flash. It stays after a restart. `scale` is saved with the look.
+
 ## How it works
 
 - The effect is a pure function of the position, the time and the settings. It uses X to the right and Z up. It uses Y only to find the front.
 - The font is a list of strokes (polylines) in a lattice of 16 x 24 ([strokes.rs](../crates/tree-core/src/strokes.rs)). A pixel lights when it is near the part of the pen path that the pen has drawn. The edge is soft. A growing length of the pen path gives the writing animation.
+- [place.rs](../crates/tree-core/src/place.rs) turns the place of a pixel into the plane of the text (offset, front angle, front or around).
 - [font.rs](../crates/tree-core/src/font.rs) reads the text into letters, pictures and pauses.
 - [emoji.rs](../crates/tree-core/src/emoji.rs) has the pictures. Each picture is a list of simple shapes (disc, box, triangle, line, ring) with a colour. The soft edge and the order of the shapes give the final picture.
 

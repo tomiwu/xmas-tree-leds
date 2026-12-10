@@ -2,10 +2,12 @@
 //! big capital letter or pictogram at a time, on its front.
 //!
 //! The effect is a pure function of the position, the time and the parameters.
-//! The front is the half with a Y value below 0 (the -Y side, where the viewer
-//! stands). X goes to the right and Z goes up. A pixel on the back is always
-//! dark, without a dim edge. A pixel on the front shows colour B, or the ink of
-//! the letter.
+//! The text lies on a plane that the viewer sees (see `place.rs`). By default the
+//! plane is in front of the tree: the half with a Y value below 0 (the -Y side,
+//! where the viewer stands). X goes to the right and Z goes up. A pixel on the
+//! back is always dark, without a dim edge. A pixel on the front shows colour B,
+//! or the ink of the letter. The layout can move the text, turn the front around
+//! the tree or put the text around the tree.
 //!
 //! One item of the text takes one slot of time. A letter first draws in: the
 //! pen goes along the strokes of the stroke font and the pixels near the drawn
@@ -16,7 +18,8 @@
 //!
 //! Size: the `scale` is the height of a capital letter in millimetres. The
 //! default 1000 gives a letter of 1 m, which is the largest size that fits the
-//! width of the tree at the front. The stroke is 19 percent of the height.
+//! width of the tree at the front. The stroke is 19 percent of the height, but
+//! not thinner than 70 mm, so a small letter still has a line that the pixels can show.
 //!
 //! Pace: the times are for the speed 0.25 (slider 70). A higher speed makes them
 //! shorter. The number of runs of the text in 100 s is a whole number, thus the
@@ -27,6 +30,7 @@ use crate::color::{Hsv, Rgb, hsv_to_rgb};
 use crate::effect::{Params, blend, fract};
 use crate::emoji;
 use crate::font::{Item, Items};
+use crate::place::plane;
 use crate::speed::WRAP_SECONDS;
 use crate::strokes::{CAP_H, GLYPH_W, distance, glyph, length};
 use crate::vec3::Vec3;
@@ -49,15 +53,16 @@ const WORD_S: f32 = 0.8;
 /// The dark time after the last item, in seconds.
 const END_S: f32 = 2.0;
 
-/// The bottom of the capital letters, in millimetres above the base.
-const BASE_MM: f32 = 100.0;
-
 /// The width of the stroke as a part of the height of a capital letter.
 const STROKE: f32 = 0.19;
 
-/// The width of the soft edge of the stroke, in lattice units. It is a bit
-/// below the distance of two pixels, so a pixel at the edge gets a part of the light.
-const EDGE: f32 = 1.2;
+/// The smallest width of the stroke in millimetres. It is about two times the
+/// distance of two pixels, so a small letter still has a line that the pixels can show.
+const MIN_STROKE_MM: f32 = 70.0;
+
+/// The width of the soft edge of the stroke in millimetres. It is a bit above the
+/// distance of two pixels, so a pixel at the edge gets a part of the light.
+const EDGE_MM: f32 = 50.0;
 
 /// The hue step from one letter to the next letter, in turns.
 const RAINBOW_STEP: f32 = 0.11;
@@ -102,29 +107,52 @@ fn locate(items: impl Iterator<Item = Item>, phase: f32) -> Option<(Item, usize,
     None
 }
 
+/// The width of the stroke and of its soft edge for a letter height, in lattice units.
+#[derive(Clone, Copy)]
+pub(crate) struct Pen {
+    half: f32,
+    edge: f32,
+}
+
+impl Pen {
+    /// Return the pen for a letter of `height` millimetres.
+    pub(crate) fn new(height: f32) -> Self {
+        let unit = height.max(MIN_HEIGHT_MM) / CAP_H;
+        Self {
+            half: (STROKE * height).max(MIN_STROKE_MM) / 2.0 / unit,
+            edge: EDGE_MM / unit,
+        }
+    }
+}
+
 /// Return how much of the letter is lit at the lattice place `x`, `y`: 0 to 1.
-/// `time` is the time since the start of the letter.
-fn letter_cover(c: char, x: f32, y: f32, time: f32) -> f32 {
+/// `written` is the part of the pen path that the pen has drawn, from 0 to 1.
+pub(crate) fn letter_cover(c: char, x: f32, y: f32, written: f32, pen: Pen) -> f32 {
     let Some(strokes) = glyph(c) else {
         return 0.0;
     };
+    let near = distance(strokes, x, y, written.clamp(0.0, 1.0) * length(strokes));
+    ((pen.half - near) / pen.edge + 0.5).clamp(0.0, 1.0)
+}
+
+/// Return how much of a letter is lit `time` seconds after the start of its slot.
+fn timed_cover(c: char, x: f32, y: f32, time: f32, pen: Pen) -> f32 {
     if time >= WRITE_S + HOLD_S {
         return 0.0;
     }
-    let drawn = (time / WRITE_S).clamp(0.0, 1.0) * length(strokes);
-    let near = distance(strokes, x, y, drawn);
-    ((STROKE * CAP_H / 2.0 - near) / EDGE + 0.5).clamp(0.0, 1.0)
+    letter_cover(c, x, y, time / WRITE_S, pen)
 }
 
 /// Return the colour of the ink of the letter with the number `letters`.
-fn ink(params: &Params, rainbow: bool, letters: usize) -> Rgb {
+pub(crate) fn ink(params: &Params, rainbow: bool, letters: usize) -> Rgb {
     if !rainbow {
         return params.color_a;
     }
     hsv_to_rgb(Hsv::new(fract(letters as f32 * RAINBOW_STEP), 1.0, 1.0))
 }
 
-/// Return the light of one pixel for the items. A pixel on the back is dark.
+/// Return the light of one pixel for the items. A pixel with no place on the
+/// plane of the text (the back of the tree) is dark.
 fn show(
     items: impl Iterator<Item = Item> + Clone,
     pos: Vec3,
@@ -132,16 +160,27 @@ fn show(
     params: &Params,
     rainbow: bool,
 ) -> Rgb {
-    if pos.y >= 0.0 {
+    let Some(place) = plane(pos, &params.layout) else {
         return Rgb::BLACK;
-    }
+    };
+    letters(items, place, t, params, rainbow)
+}
+
+/// Return the light of one pixel for the letters mode: one item at a time.
+fn letters(
+    items: impl Iterator<Item = Item> + Clone,
+    (u, v): (f32, f32),
+    t: f32,
+    params: &Params,
+    rainbow: bool,
+) -> Rgb {
     let run = run_seconds(items.clone());
     let unit = params.scale.max(MIN_HEIGHT_MM) / CAP_H;
-    let x = pos.x / unit + GLYPH_W / 2.0;
-    let y = (pos.z - BASE_MM) / unit;
+    let x = u / unit + GLYPH_W / 2.0;
+    let y = v / unit + CAP_H / 2.0;
     match locate(items, phase(t, params.speed, run)) {
         Some((Item::Letter(c), letters, time)) => {
-            let cover = letter_cover(c, x, y, time);
+            let cover = timed_cover(c, x, y, time, Pen::new(params.scale));
             blend(params.color_b, ink(params, rainbow, letters), cover)
         }
         Some((Item::Emoji(index), _, time)) if time < WRITE_S + HOLD_S => {
@@ -183,6 +222,7 @@ pub fn emoji_all(pos: Vec3, t: f32, params: &Params) -> Rgb {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::layout::{Layout, Surface};
     use crate::speed::speed_from_percent;
     use crate::text::Text;
     use std::vec::Vec;
@@ -537,5 +577,84 @@ mod tests {
             let pos = Vec3::new(x, -100.0, z);
             assert_eq!(emoji_all(pos, 0.0, &p), emoji_all(pos, WRAP_SECONDS, &p));
         }
+    }
+
+    fn with_layout(words: &str, layout: Layout) -> Params {
+        Params {
+            layout,
+            ..params(words, 0.0)
+        }
+    }
+
+    fn centroid(places: &[((i32, i32), Rgb)]) -> (f32, f32) {
+        let n = places.len() as f32;
+        (
+            places.iter().map(|p| (p.0).0 as f32).sum::<f32>() / n,
+            places.iter().map(|p| (p.0).1 as f32).sum::<f32>() / n,
+        )
+    }
+
+    #[test]
+    fn the_offset_moves_the_letter_and_the_size_keeps_its_centre() {
+        let base = painted(text, &with_layout("I", Layout::default()), 1.0);
+        let (x, z) = centroid(&base);
+        assert!(x.abs() < 40.0 && (z - 600.0).abs() < 60.0, "{x} {z}");
+        let moved = Layout {
+            x_mm: 200,
+            z_mm: -300,
+            ..Layout::default()
+        };
+        let mut low = with_layout("I", moved);
+        low.scale = 500.0;
+        let (mx, mz) = centroid(&painted(text, &low, 1.0));
+        assert!(
+            (mx - 200.0).abs() < 40.0 && (mz - 300.0).abs() < 40.0,
+            "{mx} {mz}"
+        );
+        let mut small = with_layout("I", Layout::default());
+        small.scale = 500.0;
+        let (sx, sz) = centroid(&painted(text, &small, 1.0));
+        assert!(sx.abs() < 40.0 && (sz - 600.0).abs() < 40.0, "{sx} {sz}");
+    }
+
+    #[test]
+    fn a_small_letter_has_a_stroke_that_the_pixels_can_show() {
+        for scale in [300.0, 400.0, 600.0] {
+            let mut p = with_layout("E", Layout::default());
+            p.scale = scale;
+            let on = painted(text, &p, 1.0).len();
+            assert!(on > 15, "{scale}: {on}");
+        }
+    }
+
+    #[test]
+    fn the_front_angle_turns_the_front_and_the_back_stays_dark() {
+        let layout = Layout {
+            front_deg: 90,
+            ..Layout::default()
+        };
+        let p = with_layout("I", layout);
+        let t = 1.0;
+        // The viewer stands on the +X side. The -Y side is dark now.
+        assert_eq!(text(Vec3::new(0.0, -300.0, 600.0), t, &p), Rgb::BLACK);
+        assert_eq!(text(Vec3::new(-300.0, 0.0, 600.0), t, &p), Rgb::BLACK);
+        assert_ne!(text(Vec3::new(300.0, 0.0, 600.0), t, &p), Rgb::BLACK);
+        let lit: Vec<f32> = (-30..30)
+            .map(|i| i as f32 * 25.0)
+            .filter(|y| text(Vec3::new(300.0, *y, 600.0), t, &p) == WHITE)
+            .collect();
+        assert!(!lit.is_empty());
+    }
+
+    #[test]
+    fn around_lights_every_side() {
+        let layout = Layout {
+            surface: Surface::Around,
+            ..Layout::default()
+        };
+        let p = with_layout("I", layout);
+        let t = 1.0;
+        assert_eq!(text(Vec3::new(0.0, 300.0, 1900.0), t, &p), BLUE);
+        assert_eq!(text(Vec3::new(300.0, 0.0, 1900.0), t, &p), BLUE);
     }
 }

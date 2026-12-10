@@ -34,6 +34,7 @@ pub mod net;
 pub mod net_info;
 pub mod order;
 pub mod ota;
+pub mod place;
 pub mod playlist;
 pub mod ports;
 pub mod power;
