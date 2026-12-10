@@ -27,6 +27,7 @@ pub mod frame;
 pub mod game;
 pub mod gamma;
 pub mod grid;
+pub mod layout;
 pub mod look;
 pub mod map;
 pub mod net;
@@ -68,6 +69,7 @@ pub use frame::{Frame, FrameError, MAX_PIXELS, PixelPos};
 pub use game::{Game, GameKind, GamePhase};
 pub use gamma::GammaTable;
 pub use grid::{ALL_CELLS, CELLS, COLS, CellSet, Grid, ROWS};
+pub use layout::{LAYOUT_KEY, Layout, LayoutChange, Surface, TextMode, load_layout, save_layout};
 pub use look::{
     CUSTOM, LOOK_KEY, Look, PALETTES, Palette, SCALE_DEFAULT_MM, SCALE_MAX_MM, SCALE_MIN_MM,
     find_palette, load_look, save_look,

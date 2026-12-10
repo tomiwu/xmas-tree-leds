@@ -198,6 +198,7 @@ mod tests {
             scale: 1000.0,
             seed: 0,
             text: Text::new(text).expect("test text is valid"),
+            layout: crate::layout::Layout::default(),
         }
     }
 

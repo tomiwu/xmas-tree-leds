@@ -13,6 +13,7 @@
 
 use crate::config::{Config, DataSpeed, NAME_MAX, WifiMode};
 use crate::frame::{MAX_PIXELS, PixelPos};
+use crate::layout::{Layout, Surface, TextMode};
 use crate::look::{Look, PALETTES, Palette, SCALE_MAX_MM, SCALE_MIN_MM};
 use crate::order::ColorOrder;
 use crate::text::{TEXT_MAX, Text};
@@ -21,6 +22,10 @@ const CONFIG_MAGIC: u8 = 0xC0;
 const POSITIONS_MAGIC: u8 = 0xD0;
 const LOOK_MAGIC: u8 = 0xE0;
 const TEXT_MAGIC: u8 = 0xF0;
+const LAYOUT_MAGIC: u8 = 0xF1;
+/// The layout payload: mode, surface, spin (1 byte each), x and z offsets and the
+/// two angles (2 bytes each).
+const LAYOUT_PAYLOAD_LEN: usize = 11;
 /// The text payload: the length (1 byte) and the bytes of the text.
 const TEXT_PAYLOAD_LEN: usize = 1 + TEXT_MAX;
 /// The look payload: scale (2 bytes), seed (4 bytes) and palette (1 byte).
@@ -280,6 +285,50 @@ pub fn decode_text(bytes: &[u8]) -> Result<Text, StorageError> {
         .and_then(|b| core::str::from_utf8(b).ok())
         .ok_or(StorageError::InvalidField)?;
     Text::new(text).map_err(|_| StorageError::InvalidField)
+}
+
+/// The size of an encoded `Layout` in bytes.
+pub const LAYOUT_LEN: usize = LAYOUT_PAYLOAD_LEN + OVERHEAD;
+
+/// Write a `Layout` to `out`. Return the number of bytes written.
+pub fn encode_layout(layout: &Layout, out: &mut [u8]) -> Result<usize, StorageError> {
+    write_record(out, LAYOUT_MAGIC, LAYOUT_PAYLOAD_LEN, |p| {
+        p[0] = layout.mode as u8;
+        p[1] = layout.surface as u8;
+        p[2] = u8::from(layout.spin);
+        p[3..5].copy_from_slice(&layout.x_mm.to_le_bytes());
+        p[5..7].copy_from_slice(&layout.z_mm.to_le_bytes());
+        p[7..9].copy_from_slice(&layout.dir_deg.to_le_bytes());
+        p[9..11].copy_from_slice(&layout.front_deg.to_le_bytes());
+    })
+}
+
+/// Read a `Layout` from `bytes`. The input must hold exactly one record.
+pub fn decode_layout(bytes: &[u8]) -> Result<Layout, StorageError> {
+    let p: [u8; LAYOUT_PAYLOAD_LEN] = read_record(bytes, LAYOUT_MAGIC)?
+        .try_into()
+        .map_err(|_| StorageError::BadLength)?;
+    let layout = Layout {
+        mode: pick(&[TextMode::Letters, TextMode::Scroll], p[0])?,
+        surface: pick(&[Surface::Front, Surface::Around], p[1])?,
+        spin: pick(&[false, true], p[2])?,
+        x_mm: read_i16(&p, 3),
+        z_mm: read_i16(&p, 5),
+        dir_deg: read_u16(&p, 7),
+        front_deg: read_u16(&p, 9),
+    };
+    layout
+        .is_valid()
+        .then_some(layout)
+        .ok_or(StorageError::InvalidField)
+}
+
+/// Return the value of a table at the stored index.
+fn pick<T: Copy>(table: &[T], index: u8) -> Result<T, StorageError> {
+    table
+        .get(usize::from(index))
+        .copied()
+        .ok_or(StorageError::InvalidField)
 }
 
 /// Return the size of an encoded position table with `count` positions.
@@ -816,5 +865,68 @@ mod tests {
             decode_text(&[0u8; TEXT_LEN + 1]),
             Err(StorageError::BadMagic)
         );
+    }
+
+    fn sample_layout() -> Layout {
+        Layout {
+            mode: TextMode::Scroll,
+            surface: Surface::Around,
+            spin: true,
+            x_mm: -120,
+            z_mm: 340,
+            dir_deg: 270,
+            front_deg: 45,
+        }
+    }
+
+    #[test]
+    fn layout_round_trip_and_size_errors() {
+        let mut buf = [0u8; LAYOUT_LEN];
+        for layout in [sample_layout(), Layout::default()] {
+            assert_eq!(encode_layout(&layout, &mut buf), Ok(LAYOUT_LEN));
+            assert_eq!(decode_layout(&buf), Ok(layout));
+        }
+        let mut small = [0u8; LAYOUT_LEN - 1];
+        assert_eq!(
+            encode_layout(&sample_layout(), &mut small),
+            Err(StorageError::BufferTooSmall)
+        );
+        assert_eq!(decode_layout(&buf[..3]), Err(StorageError::TooShort));
+        assert_eq!(
+            decode_layout(&buf[..LAYOUT_LEN - 1]),
+            Err(StorageError::BadCrc)
+        );
+        assert_eq!(
+            decode_layout(&[0u8; LAYOUT_LEN + 1]),
+            Err(StorageError::BadMagic)
+        );
+    }
+
+    #[test]
+    fn layout_decode_rejects_a_wrong_payload_size() {
+        let mut buf = [0u8; LAYOUT_LEN];
+        let len = write_record(&mut buf, LAYOUT_MAGIC, LAYOUT_PAYLOAD_LEN - 1, |_| {}).unwrap();
+        assert_eq!(decode_layout(&buf[..len]), Err(StorageError::BadLength));
+    }
+
+    #[test]
+    fn layout_decode_rejects_bad_fields() {
+        let mut good = [0u8; LAYOUT_LEN];
+        encode_layout(&sample_layout(), &mut good).unwrap();
+        // Byte 2 is the mode, 3 the surface, 4 the spin. The high bytes of the numbers are 6, 8, 10 and 12.
+        for (at, value) in [
+            (2, 2),
+            (3, 2),
+            (4, 2),
+            (6, 0x70),
+            (8, 0x70),
+            (10, 0x70),
+            (12, 0x70),
+        ] {
+            let mut bad = good;
+            bad[at] = value;
+            reseal(&mut bad);
+            assert_eq!(decode_layout(&bad), Err(StorageError::InvalidField), "{at}");
+        }
     }
 }
