@@ -2,7 +2,7 @@
 //! position maps to the effect speed with an exponential curve.
 
 /// The effect time wraps after this number of seconds (`engine::TIME_WRAP_MS`).
-const WRAP_SECONDS: f32 = 100.0;
+pub(crate) const WRAP_SECONDS: f32 = 100.0;
 
 /// The effect cycles in one time wrap at slider position 1 (0.01 cycles each second).
 const MIN_CYCLES: f32 = 1.0;
