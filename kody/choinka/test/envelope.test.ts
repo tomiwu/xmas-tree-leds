@@ -37,9 +37,9 @@ test("parseKey reads 64 hex characters and hides a bad value", () => {
   assert.throws(() => parseKey(undefined), { code: "bad_key" });
 });
 
-test("the allow list takes the 12 commands", () => {
-  assert.equal(ALLOWED.length, 12);
-  for (const command of ["on", "off", "effect fire", "brightness 60", "speed 5", "color a ff0000", "scale 900", "seed 7", "palette warm", "auto 30", "status", "prog clear"]) {
+test("the allow list takes the 13 commands", () => {
+  assert.equal(ALLOWED.length, 13);
+  for (const command of ["on", "off", "effect fire", "brightness 60", "speed 5", "color a ff0000", "scale 900", "seed 7", "palette warm", "auto 30", "status", "prog clear", "text Merry Xmas"]) {
     assertAllowed(command);
   }
 });

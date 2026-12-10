@@ -17,6 +17,7 @@ use crate::prog::ProgError;
 use crate::scan::{MAX_SLOT_MS, MIN_SLOT_MS};
 use crate::schedule::{Schedule, parse_time};
 use crate::snake::Dir;
+use crate::text::Text;
 
 /// The two colour slots of an effect.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -79,6 +80,8 @@ pub enum Command {
     Seed(u32),
     /// Use a palette. `None` means `custom`: the colours stay as they are.
     Palette(Option<&'static Palette>),
+    /// Set the text of the effects `text` and `text_rainbow`.
+    Text(Text),
 }
 
 /// An error from the parser.
@@ -133,6 +136,8 @@ pub enum ParseError {
     UnknownProgAction,
     /// `prog run` found no saved program.
     NoProgram,
+    /// The text is empty, has more than 64 bytes or has a control character.
+    BadText,
 }
 
 /// A command of the program language. The source is the rest of the line,
@@ -211,8 +216,8 @@ type Words<'a> = SplitWhitespace<'a>;
 
 /// Parse one line of text into a command.
 pub fn parse(line: &str) -> Result<Command, ParseError> {
-    if let Some(rest) = after_word(line, "wifi") {
-        return parse_wifi(rest);
+    if let Some(result) = parse_rest_of_line(line) {
+        return result;
     }
     let mut words = line.split_whitespace();
     let name = words.next().ok_or(ParseError::Empty)?;
@@ -221,6 +226,15 @@ pub fn parse(line: &str) -> Result<Command, ParseError> {
         Some(_) => Err(ParseError::ExtraArgument),
         None => Ok(command),
     }
+}
+
+/// Parse `wifi` and `text`. They take the rest of the line, so their text can hold spaces.
+/// Return `None` when the first word is another word.
+fn parse_rest_of_line(line: &str) -> Option<Result<Command, ParseError>> {
+    if let Some(rest) = after_word(line, "wifi") {
+        return Some(parse_wifi(rest));
+    }
+    after_word(line, "text").map(parse_text)
 }
 
 /// Return the text after the first word of `line` when that word is `word`.
@@ -240,6 +254,18 @@ fn parse_wifi(rest: &str) -> Result<Command, ParseError> {
     }
     let password = password.trim_end_matches(['\r', '\n']);
     Ok(Command::Wifi(Credentials::new(ssid, password)?))
+}
+
+/// Parse the text of `text <words>`. The text is the rest of the line, so it
+/// can hold spaces. The spaces at the start and at the end are cut.
+fn parse_text(rest: &str) -> Result<Command, ParseError> {
+    let rest = rest.trim();
+    if rest.is_empty() {
+        return Err(ParseError::MissingArgument);
+    }
+    Text::new(rest)
+        .map(Command::Text)
+        .map_err(|_| ParseError::BadText)
 }
 
 fn parse_word(name: &str, words: &mut Words) -> Result<Command, ParseError> {
@@ -890,5 +916,33 @@ mod prog_tests {
         for (line, error) in cases {
             assert_eq!(parse_prog(line), Some(Err(error)), "{line}");
         }
+    }
+
+    fn text_of(line: &str) -> std::string::String {
+        match parse(line) {
+            Ok(Command::Text(text)) => text.as_str().into(),
+            other => panic!("{line}: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_text_command_takes_the_rest_of_the_line() {
+        assert_eq!(text_of("text Wesołych Świąt"), "Wesołych Świąt");
+        assert_eq!(text_of("  text   Hello   world  "), "Hello   world");
+        assert_eq!(text_of("text Hi\r\n"), "Hi");
+        assert_eq!(text_of("text text"), "text");
+        assert_eq!(text_of("text 123 off"), "123 off");
+    }
+
+    #[test]
+    fn the_text_command_errors() {
+        let long = std::format!("text {}", "x".repeat(65));
+        let longest = std::format!("text {}", "x".repeat(64));
+        assert_eq!(parse("text"), Err(ParseError::MissingArgument));
+        assert_eq!(parse("text   "), Err(ParseError::MissingArgument));
+        assert_eq!(parse(&long), Err(ParseError::BadText));
+        assert!(parse(&longest).is_ok());
+        assert_eq!(parse("text a\tb"), Err(ParseError::BadText));
+        assert_eq!(parse("texts"), Err(ParseError::UnknownCommand));
     }
 }

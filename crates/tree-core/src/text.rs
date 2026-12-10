@@ -4,6 +4,12 @@
 
 use core::fmt;
 
+use crate::ports::{KvStore, StoreError};
+use crate::storage::{TEXT_LEN, decode_text, encode_text};
+
+/// The key of the saved text in the store.
+pub const TEXT_KEY: &str = "text";
+
 /// The longest text in bytes. A Polish letter takes 2 bytes.
 pub const TEXT_MAX: usize = 64;
 
@@ -56,6 +62,23 @@ impl Text {
             .and_then(|bytes| core::str::from_utf8(bytes).ok())
             .unwrap_or_default()
     }
+}
+
+/// Read the saved text. A missing or damaged record gives the default text.
+pub fn load_text<K: KvStore>(store: &K) -> Text {
+    let mut buf = [0u8; TEXT_LEN];
+    store
+        .get(TEXT_KEY, &mut buf)
+        .and_then(|len| buf.get(..len))
+        .and_then(|bytes| decode_text(bytes).ok())
+        .unwrap_or_default()
+}
+
+/// Save the text.
+pub fn save_text<K: KvStore>(store: &mut K, text: &Text) -> Result<(), StoreError> {
+    let mut buf = [0u8; TEXT_LEN];
+    let len = encode_text(text, &mut buf).map_err(|_| StoreError::Io)?;
+    store.set(TEXT_KEY, &buf[..len])
 }
 
 impl Default for Text {

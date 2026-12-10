@@ -67,7 +67,7 @@ Connection rules:
 - After a close, the board waits 2 s, 4 s, 8 s, up to 300 s, plus a random 0 to 25 percent. A connection of 60 s or more sets the wait back to 2 s.
 - The board reconnects after the close of the Kody session (each 24 h).
 - A new URL closes the link. The board then connects to the new URL at once. The remote task reads the URL and the key again each second.
-- A text frame from the relay is one envelope (`v1 <key_id> <counter> <mac> <command>`). The relay may send only `on`, `off`, `effect`, `brightness`, `speed`, `color`, `scale`, `seed`, `palette`, `auto`, `status` and `prog`. Other commands give the result `not_allowed`. One command has 2064 bytes or less (a program of 2048 bytes and `prog set `). The envelope has no line breaks: the relay makes a program one line.
+- A text frame from the relay is one envelope (`v1 <key_id> <counter> <mac> <command>`). The relay may send only `on`, `off`, `effect`, `brightness`, `speed`, `color`, `scale`, `seed`, `palette`, `auto`, `status`, `prog` and `text`. Other commands give the result `not_allowed`. One command has 2064 bytes or less (a program of 2048 bytes and `prog set `). The envelope has no line breaks: the relay makes a program one line.
 - After each envelope, and each 60 s, the board sends one text frame:
 
 ```json
@@ -96,6 +96,7 @@ The state has the fields `wifi` and `ip`. `wifi` is `none` (no saved data), `con
 
 - `scale <mm>` sets the length of the spatial pattern in millimetres. The range is 50 to 10000. The default is 1000. A value outside the range gives status 400 with `OutOfRange`. A text that is not a number gives `BadNumber`.
 - `seed <n>` sets the seed of the random effects (`sparkle`, `fire`, `snow`, `twinkle`, `aurora` and `fireworks`). The range is 0 to 4294967295. The default is 0.
+- `text <words>` sets the words of the effects `text` and `text_rainbow`. The words are the rest of the line, so they can hold spaces. The tree cuts the spaces at the start and at the end. The words are UTF-8 with 1 to 64 bytes and no control character. A wrong text gives status 400 with `MissingArgument` (no words) or `BadText`. The tree saves the words in flash. The default is `Wesołych Świąt`. See [text.md](text.md).
 - `palette <name>` sets colour A and colour B together. An unknown name gives status 400 with `UnknownPalette`.
 - `palette custom` keeps the colours that `color a` and `color b` set.
 - `color a <hex>` or `color b <hex>` after a palette changes that one colour. The palette name becomes `custom`.
@@ -110,7 +111,7 @@ The state has the fields `wifi` and `ip`. `wifi` is `none` (no saved data), `con
 
 Rules:
 
-- The state has the fields `scale_mm`, `seed` and `palette`. The text of the command `status` has `scale=<mm> seed=<n> palette=<name> remote=<value>` at the end.
+- The state has the fields `scale_mm`, `seed`, `palette` and `text`. The text of the command `status` has `scale=<mm> seed=<n> palette=<name> remote=<value>` at the end.
 - The firmware saves the three values in flash in the key `look`. The saved configuration is not changed. A missing or damaged record gives the defaults (1000 mm, seed 0, `custom`).
 - The tree does not save the colours of `custom`. After a restart, a saved palette gives its colours again. A saved `custom` gives the default colours.
 - The brightness and the current limiter work after the effect. These commands do not change them.

@@ -14,6 +14,7 @@ export const ALLOWED: readonly string[] = [
   "auto",
   "status",
   "prog",
+  "text",
 ];
 
 // The firmware limit of one command in bytes: `prog set ` and a program of 2048 bytes.

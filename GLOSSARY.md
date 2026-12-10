@@ -16,6 +16,8 @@
 | mDNS | A way to find the ESP32 by name (`choinka.local`). |
 | Effect | A plain function: (position, time) gives a colour. |
 | Engine | The code that holds the state and renders one frame. |
+| Text effect | The effects `text` and `text_rainbow`. The words move across the front of the tree (`docs/text.md`). |
+| Cell | One dot of the letter bitmap. At scale 1000 it is 143 mm wide. |
 | Program | An effect as source text in the program language (`docs/program.md`). The tree compiles it. |
 | Pending program | A new program. It becomes good after 10 s of good frames. A restart, an error or slow frames before that go back to the good program. |
 | Good program | The last program that ran 10 s without a problem. |

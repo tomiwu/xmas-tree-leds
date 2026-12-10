@@ -40,7 +40,7 @@ const BACKOFF_LAST_STEP: u8 = 8;
 
 /// The commands that the relay may send. Other commands change the hardware
 /// set-up (pixel count, Wi-Fi, scan) and are refused.
-pub const ALLOWED: [&str; 12] = [
+pub const ALLOWED: [&str; 13] = [
     "on",
     "off",
     "effect",
@@ -53,6 +53,7 @@ pub const ALLOWED: [&str; 12] = [
     "auto",
     "status",
     "prog",
+    "text",
 ];
 
 /// Return `true` when the relay may send this command.
@@ -951,5 +952,11 @@ mod tests {
         for (outcome, name) in names {
             assert_eq!(std::format!("{outcome}"), name);
         }
+    }
+
+    #[test]
+    fn the_relay_may_set_the_text() {
+        assert!(is_allowed("text Wesołych Świąt"));
+        assert!(!is_allowed("texts"));
     }
 }

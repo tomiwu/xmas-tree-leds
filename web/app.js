@@ -154,6 +154,10 @@ function remoteLine(value) {
   return "Remote: " + (REMOTE_STATES.includes(value) ? value : "offline");
 }
 
+function showText(state) {
+  setValue("text", state.text);
+}
+
 function showSettings(state) {
   setValue("color-a", "#" + state.color_a);
   setValue("color-b", "#" + state.color_b);
@@ -171,6 +175,7 @@ function show(state) {
   showPower(state);
   showEffects(state);
   showSliders(state);
+  showText(state);
   showSettings(state);
   showGame(state);
   showScan(state);
@@ -313,6 +318,33 @@ function onSubmit(build, after) {
     event.preventDefault();
     command(build()).then((state) => state && after());
   };
+}
+
+const TEXT_MAX_BYTES = 64;
+
+/** Return the command for the words of the text effects. Throw an Error when the tree would refuse them. */
+function textLine(value) {
+  const words = oneLine(value);
+  if (words === "") {
+    throw new Error("The text is empty.");
+  }
+  if (new TextEncoder().encode(words).length > TEXT_MAX_BYTES) {
+    throw new Error("The text has more than " + TEXT_MAX_BYTES + " bytes.");
+  }
+  return "text " + words;
+}
+
+/** Send the words. Then show them, unless a text effect already runs. */
+function onText(event) {
+  event.preventDefault();
+  let line;
+  try {
+    line = textLine($("text").value);
+  } catch (error) {
+    fail(error);
+    return;
+  }
+  command(line).then((state) => state && !state.effect.startsWith("text") && command("effect text"));
 }
 
 function clearPassword() {
@@ -688,6 +720,7 @@ function bind() {
   for (const slot of ["a", "b"]) {
     $("color-" + slot).addEventListener("change", onColor(slot));
   }
+  $("text-form").addEventListener("submit", onText);
   $("wifi-form").addEventListener("submit", onSubmit(wifiLine, clearPassword));
   $("pixels-form").addEventListener("submit", onSetting(askPixels, () => "pixels " + $("pixel-count").value));
   for (const name of ["order", "data", "current"]) {
