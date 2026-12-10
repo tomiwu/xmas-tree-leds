@@ -1,5 +1,5 @@
-//! The `text` and `text_rainbow` effects: the tree writes a text, one big
-//! capital letter at a time, on its front.
+//! The `text`, `text_rainbow` and `emoji` effects: the tree writes a text, one
+//! big capital letter or pictogram at a time, on its front.
 //!
 //! The effect is a pure function of the position, the time and the parameters.
 //! The front is the half with a Y value below 0 (the -Y side, where the viewer
@@ -9,7 +9,8 @@
 //!
 //! One item of the text takes one slot of time. A letter first draws in: the
 //! pen goes along the strokes of the stroke font and the pixels near the drawn
-//! part light up. Then the letter holds. Then the tree is dark for a short time.
+//! part light up. A pictogram (an emoji, see `emoji.rs`) draws in from the bottom
+//! to the top, with its own colours. Then the item holds. Then the tree is dark for a short time.
 //! A space gives a longer dark pause. After the last item the tree is dark for
 //! a longer time and the text starts again.
 //!
@@ -24,6 +25,7 @@
 
 use crate::color::{Hsv, Rgb, hsv_to_rgb};
 use crate::effect::{Params, blend, fract};
+use crate::emoji;
 use crate::font::{Item, Items};
 use crate::speed::WRAP_SECONDS;
 use crate::strokes::{CAP_H, GLYPH_W, distance, glyph, length};
@@ -66,13 +68,13 @@ const MIN_HEIGHT_MM: f32 = 10.0;
 /// Return the seconds that one item takes.
 fn slot(item: Item) -> f32 {
     match item {
-        Item::Letter(_) => WRITE_S + HOLD_S + BLANK_S,
         Item::Gap => WORD_S,
+        Item::Letter(_) | Item::Emoji(_) => WRITE_S + HOLD_S + BLANK_S,
     }
 }
 
 /// Return the seconds of one run of the text, with the pause at the end.
-fn run_seconds(items: Items) -> f32 {
+fn run_seconds(items: impl Iterator<Item = Item>) -> f32 {
     items.map(slot).sum::<f32>() + END_S
 }
 
@@ -87,7 +89,7 @@ fn phase(t: f32, speed: f32, run: f32) -> f32 {
 
 /// Return the item at the time `phase`, the number of letters before it and
 /// the time since its start. `None` means the pause at the end.
-fn locate(items: Items, phase: f32) -> Option<(Item, usize, f32)> {
+fn locate(items: impl Iterator<Item = Item>, phase: f32) -> Option<(Item, usize, f32)> {
     let (mut start, mut letters) = (0.0, 0);
     for item in items {
         let end = start + slot(item);
@@ -95,7 +97,7 @@ fn locate(items: Items, phase: f32) -> Option<(Item, usize, f32)> {
             return Some((item, letters, phase - start));
         }
         start = end;
-        letters += usize::from(matches!(item, Item::Letter(_)));
+        letters += usize::from(item != Item::Gap);
     }
     None
 }
@@ -122,22 +124,42 @@ fn ink(params: &Params, rainbow: bool, letters: usize) -> Rgb {
     hsv_to_rgb(Hsv::new(fract(letters as f32 * RAINBOW_STEP), 1.0, 1.0))
 }
 
-/// Return the light of one pixel.
-fn text_light(pos: Vec3, t: f32, params: &Params, rainbow: bool) -> Rgb {
+/// Return the light of one pixel for the items. A pixel on the back is dark.
+fn show(
+    items: impl Iterator<Item = Item> + Clone,
+    pos: Vec3,
+    t: f32,
+    params: &Params,
+    rainbow: bool,
+) -> Rgb {
     if pos.y >= 0.0 {
         return Rgb::BLACK;
     }
-    let items = Items::new(params.text.as_str());
     let run = run_seconds(items.clone());
-    let located = locate(items, phase(t, params.speed, run));
-    let Some((Item::Letter(c), letters, time)) = located else {
-        return params.color_b;
-    };
     let unit = params.scale.max(MIN_HEIGHT_MM) / CAP_H;
     let x = pos.x / unit + GLYPH_W / 2.0;
     let y = (pos.z - BASE_MM) / unit;
-    let cover = letter_cover(c, x, y, time);
-    blend(params.color_b, ink(params, rainbow, letters), cover)
+    match locate(items, phase(t, params.speed, run)) {
+        Some((Item::Letter(c), letters, time)) => {
+            let cover = letter_cover(c, x, y, time);
+            blend(params.color_b, ink(params, rainbow, letters), cover)
+        }
+        Some((Item::Emoji(index), _, time)) if time < WRITE_S + HOLD_S => {
+            let reveal = time / WRITE_S;
+            emoji::paint(
+                index,
+                x - GLYPH_W / 2.0,
+                y - CAP_H / 2.0,
+                reveal,
+                params.color_b,
+            )
+        }
+        _ => params.color_b,
+    }
+}
+
+fn text_light(pos: Vec3, t: f32, params: &Params, rainbow: bool) -> Rgb {
+    show(Items::new(params.text.as_str()), pos, t, params, rainbow)
 }
 
 /// Write the text of `params.text`, one capital letter at a time, with colour A
@@ -150,6 +172,12 @@ pub fn text(pos: Vec3, t: f32, params: &Params) -> Rgb {
 /// Like `text`, but each letter has its own hue. Colour A is not used.
 pub fn text_rainbow(pos: Vec3, t: f32, params: &Params) -> Rgb {
     text_light(pos, t, params, true)
+}
+
+/// Show all the pictograms one after the other, with a longer dark pause after
+/// the last one. The text is not used. The `scale` and the speed work as in `text`.
+pub fn emoji_all(pos: Vec3, t: f32, params: &Params) -> Rgb {
+    show((0..emoji::COUNT).map(Item::Emoji), pos, t, params, false)
 }
 
 #[cfg(test)]
@@ -403,7 +431,7 @@ mod tests {
 
     #[test]
     fn a_text_without_a_letter_stays_dark_and_odd_values_do_not_break() {
-        for text_without in ["   ", "€€", "🎄"] {
+        for text_without in ["   ", "€€", "😬"] {
             let p = params(text_without, 0.25);
             assert!(lit(&p, 1.0).is_empty());
             assert_eq!(text(Vec3::new(0.0, -100.0, 500.0), 3.0, &p), BLUE);
@@ -419,5 +447,94 @@ mod tests {
         };
         let _ = text(Vec3::new(f32::MAX, -100.0, -5.0), 1e9, &p);
         let _ = text(Vec3::new(f32::NAN, -100.0, 5.0), f32::NAN, &p);
+    }
+
+    /// The places of the front plane with a colour that is not colour B.
+    fn painted(f: crate::effect::EffectFn, p: &Params, t: f32) -> Vec<((i32, i32), Rgb)> {
+        grid()
+            .map(|(x, z)| ((x as i32, z as i32), f(Vec3::new(x, -100.0, z), t, p)))
+            .filter(|(_, c)| *c != BLUE)
+            .collect()
+    }
+
+    #[test]
+    fn a_pictogram_in_the_text_takes_a_slot_and_has_its_own_colours() {
+        let p = params("A :tree: B", 0.25);
+        let slot_tree = 2.2 + 0.8;
+        let tree = painted(text, &p, at(&p, slot_tree, 1.4));
+        let mut colours: Vec<Rgb> = Vec::new();
+        for (_, c) in &tree {
+            if !colours.contains(c) {
+                colours.push(*c);
+            }
+        }
+        assert!(colours.len() >= 5, "{} colours", colours.len());
+        assert!(
+            colours.iter().any(|c| c.g > 150 && c.r < 60 && c.b < 100),
+            "no green"
+        );
+        assert!(colours.iter().any(|c| c.r > 200 && c.g < 60), "no red");
+        // The picture is big: it is more than 600 mm wide and high.
+        let spread = |f: fn(&((i32, i32), Rgb)) -> i32| {
+            let v: Vec<i32> = tree.iter().map(f).collect();
+            v.iter().max().unwrap() - v.iter().min().unwrap()
+        };
+        assert!(spread(|p| p.0.0) > 600 && spread(|p| p.0.1) > 600);
+        // The letter after the picture shows as before.
+        assert_eq!(
+            lit(&p, at(&p, slot_tree + 2.2 + 0.8, 1.4)),
+            lit(&params("B", 0.0), 0.0)
+        );
+    }
+
+    #[test]
+    fn the_pictogram_draws_in_holds_and_goes_dark() {
+        let p = params(":heart:", 0.25);
+        let count = |seconds: f32| painted(text, &p, at(&p, 0.0, seconds)).len();
+        assert!(count(0.2) > 0);
+        assert!(count(0.2) < count(0.5) && count(0.5) < count(0.85));
+        assert_eq!(count(1.2), count(1.7));
+        assert_eq!(count(2.05), 0);
+        assert_eq!(count(3.0), 0);
+    }
+
+    #[test]
+    fn the_pictogram_is_dark_on_the_back() {
+        let p = params(":star:", 0.25);
+        let t = at(&p, 0.0, 1.4);
+        for (x, z) in grid().step_by(5) {
+            assert_eq!(text(Vec3::new(x, 0.0, z), t, &p), Rgb::BLACK);
+        }
+    }
+
+    #[test]
+    fn the_emoji_effect_shows_all_the_pictures_in_order() {
+        let p = params("unused", 0.25);
+        let run = run_seconds((0..emoji::COUNT).map(Item::Emoji));
+        assert_eq!(run, emoji::COUNT as f32 * 2.2 + 2.0);
+        let t = |index: usize| {
+            let runs = libm::roundf(WRAP_SECONDS / run).max(1.0);
+            (index as f32 * 2.2 + 1.4) * (WRAP_SECONDS / runs) / run
+        };
+        let mut seen: Vec<Vec<((i32, i32), Rgb)>> = Vec::new();
+        for index in 0..emoji::COUNT {
+            let picture = painted(emoji_all, &p, t(index));
+            assert!(picture.len() > 30, "picture {index}");
+            assert!(!seen.contains(&picture), "picture {index} repeats");
+            seen.push(picture);
+        }
+        // The same picture shows when the text effect has the alias.
+        let tree = params(":tree:", 0.25);
+        assert_eq!(seen[2], painted(text, &tree, at(&tree, 0.0, 1.4)));
+    }
+
+    #[test]
+    fn the_emoji_effect_is_dark_on_the_back_and_does_not_jump_at_the_wrap() {
+        let p = params("x", 0.4);
+        for (x, z) in grid().step_by(11) {
+            assert_eq!(emoji_all(Vec3::new(x, 0.0, z), 5.0, &p), Rgb::BLACK);
+            let pos = Vec3::new(x, -100.0, z);
+            assert_eq!(emoji_all(pos, 0.0, &p), emoji_all(pos, WRAP_SECONDS, &p));
+        }
     }
 }

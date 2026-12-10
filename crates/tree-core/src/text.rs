@@ -14,7 +14,7 @@ pub const TEXT_KEY: &str = "text";
 pub const TEXT_MAX: usize = 64;
 
 /// The text of a new tree.
-pub const DEFAULT_TEXT: &str = "Wesołych Świąt";
+pub const DEFAULT_TEXT: &str = "Wesołych Świąt 🎄";
 
 /// An error from `Text::new`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -111,7 +111,10 @@ mod tests {
     #[test]
     fn the_default_text_is_the_greeting() {
         assert_eq!(Text::default().as_str(), DEFAULT_TEXT);
-        assert_eq!(format!("{:?}", Text::default()), "Text(\"Wesołych Świąt\")");
+        assert_eq!(
+            format!("{:?}", Text::default()),
+            "Text(\"Wesołych Świąt 🎄\")"
+        );
     }
 
     #[test]

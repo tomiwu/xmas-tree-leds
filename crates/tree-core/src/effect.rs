@@ -9,7 +9,7 @@ use core::f32::consts::TAU;
 use crate::color::{Hsv, Rgb, hsv_to_rgb};
 pub use crate::effects_fireworks::fireworks;
 pub use crate::effects_more::{aurora, candy, fire, snow, sweep, twinkle};
-pub use crate::effects_text::{text, text_rainbow};
+pub use crate::effects_text::{emoji_all, text, text_rainbow};
 use crate::frame::{Frame, PixelPos};
 use crate::text::Text;
 use crate::vec3::Vec3;
@@ -63,7 +63,7 @@ pub struct Effect {
 }
 
 /// All effects. The command language uses the names.
-pub static EFFECTS: [Effect; 15] = [
+pub static EFFECTS: [Effect; 16] = [
     Effect {
         name: "solid",
         func: solid,
@@ -123,6 +123,10 @@ pub static EFFECTS: [Effect; 15] = [
     Effect {
         name: "text_rainbow",
         func: text_rainbow,
+    },
+    Effect {
+        name: "emoji",
+        func: emoji_all,
     },
 ];
 
@@ -289,8 +293,8 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn table_has_fifteen_unique_names() {
-        let names: [&str; 15] = core::array::from_fn(|i| EFFECTS[i].name);
+    fn table_has_sixteen_unique_names() {
+        let names: [&str; 16] = core::array::from_fn(|i| EFFECTS[i].name);
         assert_eq!(
             names,
             [
@@ -308,7 +312,8 @@ pub(crate) mod tests {
                 "candy",
                 "fireworks",
                 "text",
-                "text_rainbow"
+                "text_rainbow",
+                "emoji"
             ]
         );
     }
@@ -322,9 +327,10 @@ pub(crate) mod tests {
             names.push(effect.name);
         }
         assert_eq!(names[0], "rainbow_height");
-        assert_eq!(names[EFFECTS.len() - 4], "fireworks");
-        assert_eq!(names[EFFECTS.len() - 3], "text");
-        assert_eq!(names[EFFECTS.len() - 2], "text_rainbow");
+        assert_eq!(names[EFFECTS.len() - 5], "fireworks");
+        assert_eq!(names[EFFECTS.len() - 4], "text");
+        assert_eq!(names[EFFECTS.len() - 3], "text_rainbow");
+        assert_eq!(names[EFFECTS.len() - 2], "emoji");
         assert_eq!(names[EFFECTS.len() - 1], "rainbow_height");
         assert!(!names.contains(&"solid"));
     }
