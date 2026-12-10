@@ -32,6 +32,7 @@ use crate::dns::PORTAL_URL;
 use crate::effect::EFFECTS;
 use crate::engine::{Engine, Reply, Status, hex};
 use crate::game::GameKind;
+use crate::layout::{Surface, TextMode, name_of};
 use crate::map::{MAP_MAX, MapError};
 use crate::net_info::NetInfo;
 use crate::ota::OtaError;
@@ -365,7 +366,9 @@ fn write_state(
         w,
         concat!(
             r#"],"pixels":{},"order":"{}","data_khz":{},"current_ma":{},"#,
-            r#""scale_mm":{},"seed":{},"palette":"{}","text":"{}","time_ms":{},"wifi":"{}","ip":"{}",{}"#,
+            r#""scale_mm":{},"seed":{},"palette":"{}","text":"{}","#,
+            r#""textmode":"{}","textsurface":"{}","textspin":{},"textx":{},"textz":{},"textdir":{},"textfront":{},"#,
+            r#""time_ms":{},"wifi":"{}","ip":"{}",{}"#,
             r#""remote_url_set":{},"remote_key_set":{},"remote":"{}"}}"#
         ),
         pixels,
@@ -376,6 +379,13 @@ fn write_state(
         status.seed,
         status.palette,
         JsonText(status.text.as_str()),
+        name_of(&TextMode::ALL, status.layout.mode),
+        name_of(&Surface::ALL, status.layout.surface),
+        status.layout.spin,
+        status.layout.x_mm,
+        status.layout.z_mm,
+        status.layout.dir_deg,
+        status.layout.front_deg,
         now_ms,
         network.wifi.name(),
         network.ip,
@@ -761,7 +771,8 @@ mod tests {
                 r#""game":"off","play":"none","lives":0,"score":0,"schedule":"none","walls":"off","#,
                 r#""effects":[{}],"pixels":3,"order":"rgb","data_khz":800,"#,
                 r#""current_ma":2000,"scale_mm":1000,"seed":0,"palette":"custom","#,
-                r#""text":"Wesołych Świąt 🎄","time_ms":0,"wifi":"none","ip":"","#,
+                r#""text":"Wesołych Świąt 🎄","textmode":"letters","textsurface":"front","#,
+                r#""textspin":false,"textx":0,"textz":0,"textdir":0,"textfront":0,"time_ms":0,"wifi":"none","ip":"","#,
                 r#""prog":"none","prog_id":"","prog_good":"","prog_failed":"","#,
                 r#""remote_url_set":false,"remote_key_set":false,"remote":"off"}}"#
             ),
