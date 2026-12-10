@@ -30,7 +30,9 @@ use crate::color::{Hsv, Rgb, hsv_to_rgb};
 use crate::effect::{Params, blend, fract};
 use crate::emoji;
 use crate::font::{Item, Items};
+use crate::layout::TextMode;
 use crate::place::plane;
+use crate::scroll::scroll;
 use crate::speed::WRAP_SECONDS;
 use crate::strokes::{CAP_H, GLYPH_W, distance, glyph, length};
 use crate::vec3::Vec3;
@@ -163,7 +165,10 @@ fn show(
     let Some(place) = plane(pos, &params.layout) else {
         return Rgb::BLACK;
     };
-    letters(items, place, t, params, rainbow)
+    match params.layout.mode {
+        TextMode::Letters => letters(items, place, t, params, rainbow),
+        TextMode::Scroll => scroll(items, place, t, params, rainbow),
+    }
 }
 
 /// Return the light of one pixel for the letters mode: one item at a time.
@@ -222,7 +227,7 @@ pub fn emoji_all(pos: Vec3, t: f32, params: &Params) -> Rgb {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::layout::{Layout, Surface};
+    use crate::layout::{Layout, Surface, TextMode};
     use crate::speed::speed_from_percent;
     use crate::text::Text;
     use std::vec::Vec;
@@ -656,5 +661,18 @@ mod tests {
         let t = 1.0;
         assert_eq!(text(Vec3::new(0.0, 300.0, 1900.0), t, &p), BLUE);
         assert_eq!(text(Vec3::new(300.0, 0.0, 1900.0), t, &p), BLUE);
+    }
+
+    #[test]
+    fn the_mode_picks_the_letters_or_the_scroll() {
+        let letters = with_layout("I", Layout::default());
+        let scroll = with_layout(
+            "I",
+            Layout {
+                mode: TextMode::Scroll,
+                ..Layout::default()
+            },
+        );
+        assert_ne!(painted(text, &letters, 1.0), painted(text, &scroll, 1.0));
     }
 }
