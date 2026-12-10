@@ -20,6 +20,7 @@ pub mod effect;
 mod effects_fireworks;
 mod effects_more;
 mod effects_text;
+pub mod emoji;
 pub mod engine;
 pub mod font;
 pub mod frame;

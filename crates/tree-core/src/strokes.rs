@@ -259,7 +259,7 @@ pub fn length(glyph: Glyph) -> f32 {
 }
 
 /// Return the distance from the point `x`, `y` to the segment `a` to `b`.
-fn segment_distance(x: f32, y: f32, a: (f32, f32), b: (f32, f32)) -> f32 {
+pub(crate) fn segment_distance(x: f32, y: f32, a: (f32, f32), b: (f32, f32)) -> f32 {
     let (dx, dy) = (b.0 - a.0, b.1 - a.1);
     let square = dx * dx + dy * dy;
     let along = if square > 0.0 {
