@@ -20,6 +20,7 @@ pub mod effect;
 mod effects_fireworks;
 mod effects_more;
 pub mod engine;
+pub mod font;
 pub mod frame;
 pub mod game;
 pub mod gamma;
