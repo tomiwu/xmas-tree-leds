@@ -1,6 +1,6 @@
 # Text effects
 
-The effects `text` and `text_rainbow` show words that move across the tree. A viewer in front of the tree reads them from the left to the right, like a ticker.
+The effects `text` and `text_rainbow` write a text on the front of the tree, one big capital letter at a time. The tree draws each letter in, like a pen. The letter holds for a moment. Then the tree goes dark and the next letter starts. The back of the tree stays fully dark.
 
 ## Start
 
@@ -14,28 +14,44 @@ curl -X POST --data 'text Wesołych Świąt' http://<tree>/api/cmd
 
 The tree saves the words in flash. They stay after a restart. The words are 1 to 64 bytes of UTF-8. A Polish letter has 2 bytes.
 
+## What the tree shows
+
+- Every letter is a capital letter, also the Polish letters (`ł` gives `Ł`). The font has A to Z, 0 to 9, `Ą Ć Ę Ł Ń Ó Ś Ź Ż Ä Ö Ü` and `. , ! ? -`. A character that the font does not have is skipped.
+- A space gives a longer dark pause. A row of spaces gives one pause. After the last letter the tree is dark for a longer time, then the text starts again.
+- The letter is in the middle of the front. A capital letter is 1000 mm high and 670 mm wide (at the default `scale`). The stroke is 190 mm wide, about 3 times the distance of two pixels. The letter fills the widest part of the tree.
+- The back is black, not dim. A pixel is on the front when its Y value is below 0. The front shows colour B where there is no ink.
+
+## Times
+
+At the default speed 70 each letter has this timing:
+
+| Part | Time |
+|------|------|
+| Draw in | 0.9 s |
+| Hold | 1.0 s |
+| Dark gap | 0.3 s |
+| Space | 0.8 s |
+| End of the text | 2.0 s |
+
+A text of 14 letters has a run of about 33 s. A higher speed makes all times shorter. The number of runs in 100 s is a whole number, so the effect does not jump when the effect time wraps. `speed 0` holds the first letter, fully drawn.
+
 ## Settings
 
 | Command | What it does |
 |---------|--------------|
-| `speed <0-100>` | The pace. The default 70 moves 5 columns each second. One pass of `Wesołych Świąt` takes about 19 s. `speed 0` holds the start of the words at the left edge. |
-| `scale <mm>` | The size. A cell of the letter is `scale / 7` mm. The default 1000 gives a cell of 143 mm and a capital letter of 1000 mm. |
+| `speed <0-100>` | The pace. The default is 70. |
+| `scale <mm>` | The height of a capital letter. The default is 1000. |
 | `color a <hex>` | The colour of the letters in `text`. |
-| `color b <hex>` | The background. |
+| `color b <hex>` | The colour of the front where there is no ink. |
 
 `text_rainbow` gives each letter its own hue. It does not use colour A.
 
 ## How it works
 
-- The effect is a pure function of the position, the time and the settings. It uses the plane that the viewer sees: X to the right, Z up. It does not use the Y value, except to keep the back dark.
-- A pixel on the back side of the tree stays dark. A pixel at the side edge fades.
-- The font has 5 columns and 10 rows for each letter ([font.rs](../crates/tree-core/src/font.rs)). It has ASCII, the Polish letters, `ä ö ü Ä Ö Ü ß é € ° ♥`. A character that is not in the table shows as a box.
-- The effect reads the bitmap with a soft edge and makes the ink 1.6 times stronger. Thin strokes then stay visible between two pixels.
-- The words start and end outside of the tree, so no part of them stays on the tree. The number of passes in 100 s is a whole number. The words do not jump when the effect time wraps.
+- The effect is a pure function of the position, the time and the settings. It uses X to the right and Z up. It uses Y only to find the front.
+- The font is a list of strokes (polylines) in a lattice of 16 x 24 ([strokes.rs](../crates/tree-core/src/strokes.rs)). A pixel lights when it is near the part of the pen path that the pen has drawn. The edge is soft. A growing length of the pen path gives the writing animation.
+- [font.rs](../crates/tree-core/src/font.rs) reads the text into letters and pauses.
 
-## Why a horizontal ticker
+## Why this look
 
-- A reader looks along the lines of the text. A horizontal line is the easy case. Letters that stand upright are easier to read than letters that lie on their side.
-- The tree is about 1.4 m wide at the base and gets narrower. A letter of 1 m at the base shows about 1.4 letters at once, so the words must move.
-- A line that goes from bottom to top needs a turned head, and the narrow top shows only 1 letter.
-- A real map is not available for the first version. The preview used a model of 800 pixels. Check the size on the real tree and change `scale` if needed.
+The first version moved bitmap letters across the tree. On the real tree they were very hard to read: thin strokes fell between the pixels, and the letters moved. A still letter that is as big as the front allows, with a thick stroke, reads on 800 pixels. The map of the real tree (800 pixels, 387 on the front) was used to choose the size and the stroke.
