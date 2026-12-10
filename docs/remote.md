@@ -79,7 +79,7 @@ Example call:
 
 ## 6. Allowed remote commands
 
-The relay may send only these commands: `on`, `off`, `effect`, `brightness`, `speed`, `color`, `scale`, `seed`, `palette`, `auto` and `status`.
+The relay may send only these commands: `on`, `off`, `effect`, `brightness`, `speed`, `color`, `scale`, `seed`, `palette`, `auto`, `status` and `text`. The relay takes only plain ASCII, so a text with Polish letters needs the page or the local API.
 
 Other commands give the result `not_allowed`. The app checks the list before it signs. The board checks it again. The commands for Wi-Fi, the token, the pixels and the games are not on the list.
 

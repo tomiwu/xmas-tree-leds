@@ -13,10 +13,11 @@ const page = {
   setTimeout: () => 0,
   localStorage: { getItem: () => null },
   window: stub,
+  TextEncoder,
 };
 vm.createContext(page);
 vm.runInContext(readFileSync(new URL("./app.js", import.meta.url), "utf8"), page);
-const { crc32, mapToJson, jsonToMap, fetchMap, scoreText, scanLine, gameLine, wallsLine, wallsOn, holdAction, sendPaddle, remoteWrites, remoteLine } = page;
+const { crc32, mapToJson, jsonToMap, fetchMap, scoreText, scanLine, gameLine, wallsLine, wallsOn, holdAction, sendPaddle, remoteWrites, remoteLine, textLine } = page;
 
 /** The record that `encode_positions` of `tree-core` gives for these positions. Same bytes as in `map.rs`. */
 const RECORD_HEX = "d00102000100feff03002c0170fef401f98cd6ec";
@@ -374,4 +375,20 @@ test("the state answer that is not JSON gives a plain message", async () => {
   const tree = fakeTree(800, { "GET /api/state": () => textReply(200, "<html>") });
   const loaded = loadPage(tree);
   assert.equal(await failed(loaded, mapFile(SCAN2_JSON)), "Import failed: The tree sent an answer that is not valid.");
+});
+
+test("textLine gives the command with the words, also with Polish letters", () => {
+  assert.equal(textLine("Wesołych Świąt"), "text Wesołych Świąt");
+  assert.equal(textLine("  two   words \n"), "text two   words");
+  assert.equal(textLine("line one\nline two"), "text line one line two");
+});
+
+test("textLine refuses an empty text and a text of more than 64 bytes", () => {
+  assert.throws(() => textLine(""), /empty/);
+  assert.throws(() => textLine(" \n "), /empty/);
+  assert.equal(textLine("x".repeat(64)), "text " + "x".repeat(64));
+  assert.throws(() => textLine("x".repeat(65)), /64 bytes/);
+  // 33 letters of 2 bytes are 66 bytes, but only 33 characters.
+  assert.throws(() => textLine("ł".repeat(33)), /64 bytes/);
+  assert.equal(textLine("ł".repeat(32)), "text " + "ł".repeat(32));
 });

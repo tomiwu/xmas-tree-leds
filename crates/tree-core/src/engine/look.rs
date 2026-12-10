@@ -6,6 +6,7 @@ use crate::color::Rgb;
 use crate::command::{Command, ParseError, Slot};
 use crate::look::{Look, save_look};
 use crate::ports::{KvStore, PixelSink};
+use crate::text::{Text, save_text};
 
 impl<S: PixelSink, K: KvStore> Engine<S, K> {
     /// Do a look command. Return `None` when the command is not a look command.
@@ -28,6 +29,16 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
             self.params.color_a = palette.color_a;
             self.params.color_b = palette.color_b;
         }
+    }
+
+    /// Change the text of the text effects and save it. The same text does not
+    /// write the flash. When the save fails, the text stays active until the next restart.
+    pub(super) fn set_text(&mut self, text: Text) -> Result<(), ParseError> {
+        if self.params.text == text {
+            return Ok(());
+        }
+        self.params.text = text;
+        Ok(save_text(&mut self.store, &text)?)
     }
 
     /// Change one colour. The palette becomes `custom`.
@@ -242,5 +253,56 @@ mod tests {
     #[test]
     fn other_commands_are_not_look_commands() {
         assert!(engine().apply_look(Command::On).is_none());
+    }
+
+    #[test]
+    fn the_text_has_a_default_and_survives_a_restart() {
+        let mut engine = engine();
+        assert_eq!(engine.params.text.as_str(), "Wesołych Świąt");
+        engine.execute_line("text Dobry wieczór").unwrap();
+        assert_eq!(engine.status().text.as_str(), "Dobry wieczór");
+        let store = FakeStore {
+            entries: engine.store.entries.clone(),
+            ..FakeStore::default()
+        };
+        assert_eq!(engine_with(store).params.text.as_str(), "Dobry wieczór");
+    }
+
+    #[test]
+    fn a_damaged_text_record_gives_the_default_text() {
+        let mut engine = engine();
+        engine.execute_line("text Dobry wieczór").unwrap();
+        let mut entries = engine.store.entries.clone();
+        entries.get_mut("text").unwrap()[3] ^= 0xFF;
+        let restarted = engine_with(FakeStore {
+            entries,
+            ..FakeStore::default()
+        });
+        assert_eq!(restarted.params.text.as_str(), "Wesołych Świąt");
+    }
+
+    #[test]
+    fn the_same_text_does_not_write_the_flash_and_a_failed_save_keeps_the_text() {
+        let mut engine = engine();
+        engine.store.fail = true;
+        assert_eq!(engine.execute_line("text Wesołych Świąt"), Ok(Reply::Done));
+        assert_eq!(
+            engine.execute_line("text Hej"),
+            Err(ParseError::StoreFailed)
+        );
+        assert_eq!(engine.status().text.as_str(), "Hej");
+    }
+
+    #[test]
+    fn the_text_effect_shows_the_text_of_the_command() {
+        let mut engine = engine();
+        engine.execute_line("effect text").unwrap();
+        engine.execute_line("speed 0").unwrap();
+        engine.execute_line("text I").unwrap();
+        engine.tick(T0);
+        let one: std::vec::Vec<Rgb> = engine.frame().pixels().to_vec();
+        engine.execute_line("text WWW").unwrap();
+        engine.tick(T0);
+        assert_ne!(engine.frame().pixels(), one.as_slice());
     }
 }

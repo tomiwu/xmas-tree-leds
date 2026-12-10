@@ -33,6 +33,7 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
             Command::Wifi(credentials) => Some(self.set_wifi(credentials)),
             Command::Captive(on) => Some(self.change_config(|c| c.captive_portal = on)),
             Command::SnakeWalls(on) => Some(self.change_config(|c| c.snake_walls = on)),
+            Command::Text(text) => Some(self.set_text(text)),
             other => self.apply_look(other),
         }
     }

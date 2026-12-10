@@ -15,10 +15,14 @@ use crate::config::{Config, DataSpeed, NAME_MAX, WifiMode};
 use crate::frame::{MAX_PIXELS, PixelPos};
 use crate::look::{Look, PALETTES, Palette, SCALE_MAX_MM, SCALE_MIN_MM};
 use crate::order::ColorOrder;
+use crate::text::{TEXT_MAX, Text};
 
 const CONFIG_MAGIC: u8 = 0xC0;
 const POSITIONS_MAGIC: u8 = 0xD0;
 const LOOK_MAGIC: u8 = 0xE0;
+const TEXT_MAGIC: u8 = 0xF0;
+/// The text payload: the length (1 byte) and the bytes of the text.
+const TEXT_PAYLOAD_LEN: usize = 1 + TEXT_MAX;
 /// The look payload: scale (2 bytes), seed (4 bytes) and palette (1 byte).
 const LOOK_PAYLOAD_LEN: usize = 7;
 const VERSION: u8 = 1;
@@ -252,6 +256,30 @@ pub fn decode_look(bytes: &[u8]) -> Result<Look, StorageError> {
         seed: u32::from_le_bytes([p[2], p[3], p[4], p[5]]),
         palette: palette_from_byte(p[6])?,
     })
+}
+
+/// The size of an encoded `Text` in bytes.
+pub const TEXT_LEN: usize = TEXT_PAYLOAD_LEN + OVERHEAD;
+
+/// Write a `Text` to `out`. Return the number of bytes written.
+pub fn encode_text(text: &Text, out: &mut [u8]) -> Result<usize, StorageError> {
+    let bytes = text.as_str().as_bytes();
+    write_record(out, TEXT_MAGIC, TEXT_PAYLOAD_LEN, |p| {
+        p[0] = bytes.len() as u8;
+        p[1..=bytes.len()].copy_from_slice(bytes);
+    })
+}
+
+/// Read a `Text` from `bytes`. The input must hold exactly one record.
+pub fn decode_text(bytes: &[u8]) -> Result<Text, StorageError> {
+    let p: [u8; TEXT_PAYLOAD_LEN] = read_record(bytes, TEXT_MAGIC)?
+        .try_into()
+        .map_err(|_| StorageError::BadLength)?;
+    let text = p
+        .get(1..=usize::from(p[0]))
+        .and_then(|b| core::str::from_utf8(b).ok())
+        .ok_or(StorageError::InvalidField)?;
+    Text::new(text).map_err(|_| StorageError::InvalidField)
 }
 
 /// Return the size of an encoded position table with `count` positions.
@@ -735,5 +763,58 @@ mod tests {
             let n = encode_config(&config, &mut buf).unwrap();
             prop_assert_eq!(decode_config(&buf[..n]), Ok(config));
         }
+    }
+
+    fn sample_text() -> Text {
+        Text::new("Wesołych Świąt").unwrap()
+    }
+
+    #[test]
+    fn text_round_trip_with_the_shortest_and_the_longest_text() {
+        let mut buf = [0u8; TEXT_LEN];
+        for text in [
+            sample_text(),
+            Text::new("a").unwrap(),
+            Text::new(&"ł".repeat(32)).unwrap(),
+        ] {
+            assert_eq!(encode_text(&text, &mut buf), Ok(TEXT_LEN));
+            assert_eq!(decode_text(&buf), Ok(text));
+        }
+    }
+
+    #[test]
+    fn text_encode_rejects_a_small_buffer() {
+        let mut buf = [0u8; TEXT_LEN - 1];
+        assert_eq!(
+            encode_text(&sample_text(), &mut buf),
+            Err(StorageError::BufferTooSmall)
+        );
+    }
+
+    #[test]
+    fn text_decode_error_cases() {
+        let mut buf = [0u8; TEXT_LEN];
+        encode_text(&sample_text(), &mut buf).unwrap();
+        assert_eq!(decode_text(&buf[..TEXT_LEN - 1]), Err(StorageError::BadCrc));
+        assert_eq!(decode_text(&buf[..3]), Err(StorageError::TooShort));
+        let mut magic = buf;
+        magic[0] = LOOK_MAGIC;
+        assert_eq!(decode_text(&magic), Err(StorageError::BadMagic));
+        let mut longer = buf;
+        longer[2] = 65;
+        reseal(&mut longer);
+        assert_eq!(decode_text(&longer), Err(StorageError::InvalidField));
+        let mut empty = buf;
+        empty[2] = 0;
+        reseal(&mut empty);
+        assert_eq!(decode_text(&empty), Err(StorageError::InvalidField));
+        let mut split = buf;
+        split[2] = 5; // The cut is inside the letter ł.
+        reseal(&mut split);
+        assert_eq!(decode_text(&split), Err(StorageError::InvalidField));
+        assert_eq!(
+            decode_text(&[0u8; TEXT_LEN + 1]),
+            Err(StorageError::BadMagic)
+        );
     }
 }

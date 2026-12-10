@@ -288,6 +288,22 @@ fn reply<'a>(
     }
 }
 
+/// A text for the inside of a JSON string. The text has no control character,
+/// thus only the quote and the backslash need an escape.
+struct JsonText<'a>(&'a str);
+
+impl fmt::Display for JsonText<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for c in self.0.chars() {
+            if matches!(c, '"' | '\\') {
+                f.write_char('\\')?;
+            }
+            f.write_char(c)?;
+        }
+        Ok(())
+    }
+}
+
 fn write_effects(w: &mut impl fmt::Write) -> fmt::Result {
     for (index, effect) in EFFECTS.iter().enumerate() {
         let separator = if index == 0 { "" } else { "," };
@@ -349,7 +365,7 @@ fn write_state(
         w,
         concat!(
             r#"],"pixels":{},"order":"{}","data_khz":{},"current_ma":{},"#,
-            r#""scale_mm":{},"seed":{},"palette":"{}","time_ms":{},"wifi":"{}","ip":"{}",{}"#,
+            r#""scale_mm":{},"seed":{},"palette":"{}","text":"{}","time_ms":{},"wifi":"{}","ip":"{}",{}"#,
             r#""remote_url_set":{},"remote_key_set":{},"remote":"{}"}}"#
         ),
         pixels,
@@ -359,6 +375,7 @@ fn write_state(
         status.scale_mm,
         status.seed,
         status.palette,
+        JsonText(status.text.as_str()),
         now_ms,
         network.wifi.name(),
         network.ip,
@@ -743,8 +760,8 @@ mod tests {
                 r#""color_a":"ffffff","color_b":"000000","scanning":false,"#,
                 r#""game":"off","play":"none","lives":0,"score":0,"schedule":"none","walls":"off","#,
                 r#""effects":[{}],"pixels":3,"order":"rgb","data_khz":800,"#,
-                r#""current_ma":2000,"scale_mm":1000,"seed":0,"palette":"custom","time_ms":0,"#,
-                r#""wifi":"none","ip":"","#,
+                r#""current_ma":2000,"scale_mm":1000,"seed":0,"palette":"custom","#,
+                r#""text":"Wesołych Świąt","time_ms":0,"wifi":"none","ip":"","#,
                 r#""prog":"none","prog_id":"","prog_good":"","prog_failed":"","#,
                 r#""remote_url_set":false,"remote_key_set":false,"remote":"off"}}"#
             ),
@@ -1584,5 +1601,31 @@ mod tests {
         let (status, body) = post(&mut engine(), &std::format!("prog set {PROG}{filler} "));
         assert_eq!(status, 400);
         assert!(body.contains("TooLong"), "{body}");
+    }
+
+    #[test]
+    fn the_text_command_changes_the_text_in_the_state() {
+        let mut engine = engine();
+        let (status, body) = post(&mut engine, "text Wesołych Świąt 2026");
+        assert_eq!(status, 200);
+        assert!(body.contains(r#""text":"Wesołych Świąt 2026""#));
+        let (_, body) = post(&mut engine, r#"text say "hi" \ you"#);
+        assert!(body.contains(r#""text":"say \"hi\" \\ you""#));
+    }
+
+    #[test]
+    fn a_bad_text_gives_400_with_the_error() {
+        let mut engine = engine();
+        let long = std::format!("text {}", "x".repeat(65));
+        for (line, error) in [
+            ("text", "MissingArgument"),
+            ("text   ", "MissingArgument"),
+            (long.as_str(), "BadText"),
+            ("text a\u{7}b", "BadText"),
+        ] {
+            let (status, body) = post(&mut engine, line);
+            assert_eq!(status, 400, "{line}");
+            assert!(body.contains(error), "{line}");
+        }
     }
 }

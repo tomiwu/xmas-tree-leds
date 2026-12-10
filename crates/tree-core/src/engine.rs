@@ -22,6 +22,7 @@ use crate::schedule::{Schedule, ScheduleStatus, load_schedule};
 use crate::speed::speed_from_percent;
 use crate::spiral::Positions;
 use crate::storage::{CONFIG_LEN, decode_config, encode_config};
+use crate::text::{Text, load_text};
 
 mod look;
 mod prog;
@@ -80,6 +81,8 @@ pub struct Status {
     pub program: ProgStatus,
     /// The state of the remote link.
     pub remote: RemoteState,
+    /// The text of the text effects.
+    pub text: Text,
 }
 
 fn on_off(flag: bool) -> &'static str {
@@ -251,6 +254,7 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
         engine
             .positions
             .extend(positions.iter().copied().take(MAX_PIXELS));
+        engine.params.text = load_text(&engine.store);
         engine.set_speed(DEFAULT_SPEED);
         engine.sync_look();
         engine
@@ -368,6 +372,7 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
             palette: self.look.palette_name(),
             program: self.programs.status(),
             remote: self.remote,
+            text: self.params.text,
         }
     }
 
