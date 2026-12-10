@@ -8,6 +8,9 @@ use crate::config::{CURRENT_MAX_MA, CURRENT_MIN_MA, DataSpeed};
 use crate::effect::find_effect;
 use crate::frame::MAX_PIXELS;
 use crate::game::GameKind;
+use crate::layout::{
+    LayoutChange, Surface, TextMode, X_MAX_MM, X_MIN_MM, Z_MAX_MM, Z_MIN_MM, by_name,
+};
 use crate::look::{CUSTOM, Palette, SCALE_MAX_MM, SCALE_MIN_MM, find_palette};
 use crate::net::{Credentials, NetError};
 use crate::order::ColorOrder;
@@ -82,6 +85,8 @@ pub enum Command {
     Palette(Option<&'static Palette>),
     /// Set the text of the effects `text` and `text_rainbow`.
     Text(Text),
+    /// Change the place or the motion of the text.
+    TextLayout(LayoutChange),
 }
 
 /// An error from the parser.
@@ -138,6 +143,8 @@ pub enum ParseError {
     NoProgram,
     /// The text is empty, has more than 64 bytes or has a control character.
     BadText,
+    /// A text option (a mode or a surface) has a name that the tree does not know.
+    UnknownTextOption,
 }
 
 /// A command of the program language. The source is the rest of the line,
@@ -290,6 +297,7 @@ fn parse_args(name: &str, words: &mut Words) -> Result<Command, ParseError> {
 fn parse_more(name: &str, words: &mut Words) -> Result<Command, ParseError> {
     match name {
         "schedule" => parse_schedule(words),
+        "textpos" => parse_text_pos(words),
         _ => parse_with_arg(name, words),
     }
 }
@@ -332,8 +340,60 @@ fn look_parser(name: &str) -> Option<ArgParser> {
         "scale" => Some(|w| parse_in(w, SCALE_MIN_MM, SCALE_MAX_MM).map(Command::Scale)),
         "seed" => Some(|w| parse_seed(w).map(Command::Seed)),
         "palette" => Some(parse_palette),
+        _ => layout_parser(name),
+    }
+}
+
+/// Return the parser for a text layout command that has exactly one argument.
+fn layout_parser(name: &str) -> Option<ArgParser> {
+    match name {
+        "textmode" => Some(|w| {
+            by_name(&TextMode::ALL, w)
+                .map(|mode| Command::TextLayout(LayoutChange::Mode(mode)))
+                .ok_or(ParseError::UnknownTextOption)
+        }),
+        "textsurface" => Some(|w| {
+            by_name(&Surface::ALL, w)
+                .map(|surface| Command::TextLayout(LayoutChange::Surface(surface)))
+                .ok_or(ParseError::UnknownTextOption)
+        }),
+        "textspin" => Some(|w| parse_flag(w).map(|on| Command::TextLayout(LayoutChange::Spin(on)))),
+        _ => angle_parser(name),
+    }
+}
+
+/// Return the parser for a text angle command.
+fn angle_parser(name: &str) -> Option<ArgParser> {
+    match name {
+        "textdir" => Some(|w| parse_angle(w).map(|a| Command::TextLayout(LayoutChange::Dir(a)))),
+        "textfront" => {
+            Some(|w| parse_angle(w).map(|a| Command::TextLayout(LayoutChange::Front(a))))
+        }
         _ => None,
     }
+}
+
+/// Parse an angle in whole degrees, from -3600 to 3600. Return it from 0 to 359.
+fn parse_angle(word: &str) -> Result<u16, ParseError> {
+    let degrees = parse_signed(word, -3600, 3600)?;
+    Ok(degrees.rem_euclid(360) as u16)
+}
+
+/// Parse a whole number from `min` to `max`. A number that is too large is out of range.
+fn parse_signed(word: &str, min: i32, max: i32) -> Result<i32, ParseError> {
+    let value: i32 = word.parse().map_err(number_error)?;
+    if (min..=max).contains(&value) {
+        Ok(value)
+    } else {
+        Err(ParseError::OutOfRange)
+    }
+}
+
+/// Parse `textpos <x_mm> <z_mm>`: the offset from the default place of the text.
+fn parse_text_pos(words: &mut Words) -> Result<Command, ParseError> {
+    let x = parse_signed(next_word(words)?, X_MIN_MM.into(), X_MAX_MM.into())?;
+    let z = parse_signed(next_word(words)?, Z_MIN_MM.into(), Z_MAX_MM.into())?;
+    Ok(Command::TextLayout(LayoutChange::Pos(x as i16, z as i16)))
 }
 
 fn parse_seed(word: &str) -> Result<u32, ParseError> {
@@ -370,10 +430,10 @@ fn parse_percent(word: &str) -> Result<u8, ParseError> {
         .ok_or(ParseError::OutOfRange)
 }
 
-/// A number that is too large for `u32` is out of range. Other errors are bad numbers.
+/// A number that is too large for its type is out of range. Other errors are bad numbers.
 fn number_error(error: ParseIntError) -> ParseError {
     match error.kind() {
-        IntErrorKind::PosOverflow => ParseError::OutOfRange,
+        IntErrorKind::PosOverflow | IntErrorKind::NegOverflow => ParseError::OutOfRange,
         _ => ParseError::BadNumber,
     }
 }
@@ -944,5 +1004,62 @@ mod prog_tests {
         assert!(parse(&longest).is_ok());
         assert_eq!(parse("text a\tb"), Err(ParseError::BadText));
         assert_eq!(parse("texts"), Err(ParseError::UnknownCommand));
+    }
+
+    fn layout_change(line: &str) -> LayoutChange {
+        match parse(line) {
+            Ok(Command::TextLayout(change)) => change,
+            other => panic!("{line}: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_layout_commands() {
+        let cases = [
+            ("textmode scroll", LayoutChange::Mode(TextMode::Scroll)),
+            ("textmode letters", LayoutChange::Mode(TextMode::Letters)),
+            ("textsurface around", LayoutChange::Surface(Surface::Around)),
+            ("textsurface front", LayoutChange::Surface(Surface::Front)),
+            ("textspin on", LayoutChange::Spin(true)),
+            ("textspin off", LayoutChange::Spin(false)),
+            ("textpos 0 0", LayoutChange::Pos(0, 0)),
+            ("textpos -300 250", LayoutChange::Pos(-300, 250)),
+            ("textpos 1000 2400", LayoutChange::Pos(1000, 2400)),
+            ("textpos -1000 -600", LayoutChange::Pos(-1000, -600)),
+            ("textdir 90", LayoutChange::Dir(90)),
+            ("textdir 360", LayoutChange::Dir(0)),
+            ("textdir -90", LayoutChange::Dir(270)),
+            ("textfront 725", LayoutChange::Front(5)),
+        ];
+        for (line, change) in cases {
+            assert_eq!(layout_change(line), change, "{line}");
+        }
+    }
+
+    #[test]
+    fn the_layout_command_errors() {
+        let cases = [
+            ("textmode", ParseError::MissingArgument),
+            ("textmode ticker", ParseError::UnknownTextOption),
+            ("textsurface side", ParseError::UnknownTextOption),
+            ("textspin maybe", ParseError::UnknownSwitch),
+            ("textpos", ParseError::MissingArgument),
+            ("textpos 5", ParseError::MissingArgument),
+            ("textpos 5 x", ParseError::BadNumber),
+            ("textpos 1001 0", ParseError::OutOfRange),
+            ("textpos 0 2401", ParseError::OutOfRange),
+            ("textpos -1001 0", ParseError::OutOfRange),
+            ("textpos 0 -601", ParseError::OutOfRange),
+            ("textpos 0 99999999999", ParseError::OutOfRange),
+            ("textpos 0 -99999999999", ParseError::OutOfRange),
+            ("textpos 1 2 3", ParseError::ExtraArgument),
+            ("textdir x", ParseError::BadNumber),
+            ("textdir 3601", ParseError::OutOfRange),
+            ("textfront -3601", ParseError::OutOfRange),
+            ("textfront 1 2", ParseError::ExtraArgument),
+        ];
+        for (line, error) in cases {
+            assert_eq!(parse(line), Err(error), "{line}");
+        }
     }
 }

@@ -33,7 +33,14 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
             Command::Wifi(credentials) => Some(self.set_wifi(credentials)),
             Command::Captive(on) => Some(self.change_config(|c| c.captive_portal = on)),
             Command::SnakeWalls(on) => Some(self.change_config(|c| c.snake_walls = on)),
+            other => self.apply_text_setting(other),
+        }
+    }
+
+    fn apply_text_setting(&mut self, command: Command) -> Option<Result<(), ParseError>> {
+        match command {
             Command::Text(text) => Some(self.set_text(text)),
+            Command::TextLayout(change) => Some(self.set_layout(change)),
             other => self.apply_look(other),
         }
     }

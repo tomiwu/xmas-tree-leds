@@ -4,6 +4,7 @@
 use super::Engine;
 use crate::color::Rgb;
 use crate::command::{Command, ParseError, Slot};
+use crate::layout::{LayoutChange, save_layout};
 use crate::look::{Look, save_look};
 use crate::ports::{KvStore, PixelSink};
 use crate::text::{Text, save_text};
@@ -41,6 +42,17 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
         Ok(save_text(&mut self.store, &text)?)
     }
 
+    /// Change the place or the motion of the text and save the layout. The same
+    /// layout does not write the flash.
+    pub(super) fn set_layout(&mut self, change: LayoutChange) -> Result<(), ParseError> {
+        let layout = self.params.layout.with(change);
+        if layout == self.params.layout {
+            return Ok(());
+        }
+        self.params.layout = layout;
+        Ok(save_layout(&mut self.store, &layout)?)
+    }
+
     /// Change one colour. The palette becomes `custom`.
     fn set_color(&mut self, slot: Slot, color: Rgb) -> Result<(), ParseError> {
         match slot {
@@ -74,6 +86,7 @@ mod tests {
     use crate::config::Config;
     use crate::engine::{Reply, TIME_WRAP_MS};
     use crate::frame::PixelPos;
+    use crate::layout::{Layout, TextMode};
     use crate::look::{LOOK_KEY, find_palette, load_look};
     use crate::std::string::ToString;
     use crate::testing::{FakeSink, FakeStore};
@@ -319,5 +332,53 @@ mod tests {
         engine.tick(T0);
         assert_ne!(engine.frame().pixels(), one.as_slice());
         assert!(one.iter().any(|c| *c != Rgb::BLACK));
+    }
+
+    #[test]
+    fn the_layout_has_a_default_and_survives_a_restart() {
+        let mut engine = engine();
+        assert_eq!(engine.params.layout, Layout::default());
+        for line in [
+            "textmode scroll",
+            "textpos -50 70",
+            "textdir 90",
+            "textspin on",
+        ] {
+            engine.execute_line(line).unwrap();
+        }
+        let restarted = engine_with(FakeStore {
+            entries: engine.store.entries.clone(),
+            ..FakeStore::default()
+        });
+        let layout = restarted.params.layout;
+        assert_eq!(layout.mode, TextMode::Scroll);
+        assert_eq!((layout.x_mm, layout.z_mm, layout.dir_deg), (-50, 70, 90));
+        assert!(layout.spin);
+        assert_eq!(restarted.status().layout, layout);
+    }
+
+    #[test]
+    fn a_damaged_layout_record_gives_the_default_layout() {
+        let mut engine = engine();
+        engine.execute_line("textmode scroll").unwrap();
+        let mut entries = engine.store.entries.clone();
+        entries.get_mut("layout").unwrap()[4] ^= 0xFF;
+        let restarted = engine_with(FakeStore {
+            entries,
+            ..FakeStore::default()
+        });
+        assert_eq!(restarted.params.layout, Layout::default());
+    }
+
+    #[test]
+    fn the_same_layout_does_not_write_the_flash_and_a_failed_save_keeps_the_layout() {
+        let mut engine = engine();
+        engine.store.fail = true;
+        assert_eq!(engine.execute_line("textmode letters"), Ok(Reply::Done));
+        assert_eq!(
+            engine.execute_line("textmode scroll"),
+            Err(ParseError::StoreFailed)
+        );
+        assert_eq!(engine.status().layout.mode, TextMode::Scroll);
     }
 }

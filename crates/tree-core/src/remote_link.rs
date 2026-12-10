@@ -40,7 +40,7 @@ const BACKOFF_LAST_STEP: u8 = 8;
 
 /// The commands that the relay may send. Other commands change the hardware
 /// set-up (pixel count, Wi-Fi, scan) and are refused.
-pub const ALLOWED: [&str; 13] = [
+pub const ALLOWED: [&str; 19] = [
     "on",
     "off",
     "effect",
@@ -54,6 +54,12 @@ pub const ALLOWED: [&str; 13] = [
     "status",
     "prog",
     "text",
+    "textmode",
+    "textsurface",
+    "textspin",
+    "textpos",
+    "textdir",
+    "textfront",
 ];
 
 /// Return `true` when the relay may send this command.
@@ -958,5 +964,15 @@ mod tests {
     fn the_relay_may_set_the_text() {
         assert!(is_allowed("text Wesołych Świąt"));
         assert!(!is_allowed("texts"));
+        for line in [
+            "textmode scroll",
+            "textsurface around",
+            "textspin on",
+            "textpos -100 200",
+            "textdir 90",
+            "textfront 180",
+        ] {
+            assert!(is_allowed(line), "{line}");
+        }
     }
 }

@@ -9,6 +9,7 @@ use crate::config::Config;
 use crate::effect::{EFFECTS, Effect, Params, find_effect, next_effect, render};
 use crate::frame::{Frame, FrameError, MAX_PIXELS, PixelPos};
 use crate::game::{Game, GameKind, GamePhase};
+use crate::layout::{Layout, load_layout};
 use crate::look::{Look, load_look};
 use crate::map::{MapError, clear_map, default_positions, load_positions, save_map};
 use crate::net_info::NetInfo;
@@ -83,6 +84,8 @@ pub struct Status {
     pub remote: RemoteState,
     /// The text of the text effects.
     pub text: Text,
+    /// The place and the motion of the text.
+    pub layout: Layout,
 }
 
 fn on_off(flag: bool) -> &'static str {
@@ -255,6 +258,7 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
             .positions
             .extend(positions.iter().copied().take(MAX_PIXELS));
         engine.params.text = load_text(&engine.store);
+        engine.params.layout = load_layout(&engine.store);
         engine.set_speed(DEFAULT_SPEED);
         engine.sync_look();
         engine
@@ -373,6 +377,7 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
             program: self.programs.status(),
             remote: self.remote,
             text: self.params.text,
+            layout: self.params.layout,
         }
     }
 
