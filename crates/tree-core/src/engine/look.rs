@@ -295,14 +295,26 @@ mod tests {
 
     #[test]
     fn the_text_effect_shows_the_text_of_the_command() {
-        let mut engine = engine();
+        // The pixels are on the front of the tree (negative Y).
+        let positions = [
+            PixelPos::new(0, -100, 300),
+            PixelPos::new(0, -100, 600),
+            PixelPos::new(0, -100, 900),
+        ];
+        let mut engine = Engine::new(FakeSink::default(), FakeStore::default(), &positions);
+        let config = Config {
+            pixel_count: 3,
+            ..Config::default()
+        };
+        engine.set_config(config).unwrap();
         engine.execute_line("effect text").unwrap();
         engine.execute_line("speed 0").unwrap();
         engine.execute_line("text I").unwrap();
         engine.tick(T0);
         let one: std::vec::Vec<Rgb> = engine.frame().pixels().to_vec();
-        engine.execute_line("text WWW").unwrap();
+        engine.execute_line("text L").unwrap();
         engine.tick(T0);
         assert_ne!(engine.frame().pixels(), one.as_slice());
+        assert!(one.iter().any(|c| *c != Rgb::BLACK));
     }
 }
