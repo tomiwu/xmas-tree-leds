@@ -90,13 +90,13 @@ const HEART: [Piece; 4] = [
 ];
 #[rustfmt::skip]
 const STAR: [Piece; 7] = [
-    Piece(Shape::Tri([0.0, 9.3, 2.9, 3.5, -2.9, 3.5]), GOLD),
-    Piece(Shape::Tri([-9.3, 2.5, -2.9, 3.5, -4.8, -2.0]), GOLD),
-    Piece(Shape::Tri([-5.8, -8.4, -4.8, -2.0, 0.0, -5.5]), GOLD),
-    Piece(Shape::Tri([5.8, -8.4, 0.0, -5.5, 4.8, -2.0]), GOLD),
-    Piece(Shape::Tri([9.3, 2.5, 4.8, -2.0, 2.9, 3.5]), GOLD),
-    Piece(Shape::Disc(0.0, -0.5, 4.6), GOLD),
-    Piece(Shape::Disc(0.0, -0.5, 2.8), LIGHT),
+    Piece(Shape::Tri([0.0, 10.9, 3.4, 4.2, -3.4, 4.2]), GOLD),
+    Piece(Shape::Tri([-10.8, 3.0, -3.4, 4.2, -5.5, -2.3]), GOLD),
+    Piece(Shape::Tri([-6.7, -9.7, -5.5, -2.3, 0.0, -6.3]), GOLD),
+    Piece(Shape::Tri([6.7, -9.7, 0.0, -6.3, 5.5, -2.3]), GOLD),
+    Piece(Shape::Tri([10.8, 3.0, 5.5, -2.3, 3.4, 4.2]), GOLD),
+    Piece(Shape::Disc(0.0, -0.5, 5.4), GOLD),
+    Piece(Shape::Disc(0.0, -0.5, 3.2), LIGHT),
 ];
 #[rustfmt::skip]
 const TREE: [Piece; 10] = [
