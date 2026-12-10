@@ -17,6 +17,7 @@
 | Effect | A plain function: (position, time) gives a colour. |
 | Engine | The code that holds the state and renders one frame. |
 | Text effect | The effects `text` and `text_rainbow`. The tree writes the words one capital letter or picture at a time on its front (`docs/text.md`). |
+| Text layout | The settings for the place of the text: `textpos`, `textfront` and `textsurface` (`docs/text.md`). The tree saves them in one flash record. |
 | Pictogram | A small picture of simple shapes with its own colours, for example a heart or a Christmas tree. The text gives it as a Unicode emoji or as an alias like `:heart:` (`docs/text.md`). |
 | Stroke font | The letters as polylines in a lattice of 16 x 24. The pen path draws a letter in with the time. |
 | Program | An effect as source text in the program language (`docs/program.md`). The tree compiles it. |
