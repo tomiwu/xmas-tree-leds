@@ -761,7 +761,7 @@ mod tests {
                 r#""game":"off","play":"none","lives":0,"score":0,"schedule":"none","walls":"off","#,
                 r#""effects":[{}],"pixels":3,"order":"rgb","data_khz":800,"#,
                 r#""current_ma":2000,"scale_mm":1000,"seed":0,"palette":"custom","#,
-                r#""text":"Wesołych Świąt","time_ms":0,"wifi":"none","ip":"","#,
+                r#""text":"Wesołych Świąt 🎄","time_ms":0,"wifi":"none","ip":"","#,
                 r#""prog":"none","prog_id":"","prog_good":"","prog_failed":"","#,
                 r#""remote_url_set":false,"remote_key_set":false,"remote":"off"}}"#
             ),

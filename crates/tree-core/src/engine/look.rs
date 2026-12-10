@@ -258,7 +258,7 @@ mod tests {
     #[test]
     fn the_text_has_a_default_and_survives_a_restart() {
         let mut engine = engine();
-        assert_eq!(engine.params.text.as_str(), "Wesołych Świąt");
+        assert_eq!(engine.params.text.as_str(), "Wesołych Świąt 🎄");
         engine.execute_line("text Dobry wieczór").unwrap();
         assert_eq!(engine.status().text.as_str(), "Dobry wieczór");
         let store = FakeStore {
@@ -278,14 +278,17 @@ mod tests {
             entries,
             ..FakeStore::default()
         });
-        assert_eq!(restarted.params.text.as_str(), "Wesołych Świąt");
+        assert_eq!(restarted.params.text.as_str(), "Wesołych Świąt 🎄");
     }
 
     #[test]
     fn the_same_text_does_not_write_the_flash_and_a_failed_save_keeps_the_text() {
         let mut engine = engine();
         engine.store.fail = true;
-        assert_eq!(engine.execute_line("text Wesołych Świąt"), Ok(Reply::Done));
+        assert_eq!(
+            engine.execute_line("text Wesołych Świąt 🎄"),
+            Ok(Reply::Done)
+        );
         assert_eq!(
             engine.execute_line("text Hej"),
             Err(ParseError::StoreFailed)
