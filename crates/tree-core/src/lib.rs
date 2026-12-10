@@ -48,6 +48,7 @@ pub mod speed;
 pub mod spiral;
 pub mod stack;
 pub mod storage;
+pub mod strokes;
 #[cfg(any(test, feature = "std"))]
 pub mod testing;
 pub mod text;
