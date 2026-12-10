@@ -9,7 +9,9 @@ use core::f32::consts::TAU;
 use crate::color::{Hsv, Rgb, hsv_to_rgb};
 pub use crate::effects_fireworks::fireworks;
 pub use crate::effects_more::{aurora, candy, fire, snow, sweep, twinkle};
+pub use crate::effects_text::{text, text_rainbow};
 use crate::frame::{Frame, PixelPos};
+use crate::text::Text;
 use crate::vec3::Vec3;
 
 /// The type of an effect function: position, time in seconds, parameters.
@@ -34,6 +36,8 @@ pub struct Params {
     pub scale: f32,
     /// The seed for the random effects.
     pub seed: u32,
+    /// The text of the effects `text` and `text_rainbow`.
+    pub text: Text,
 }
 
 impl Default for Params {
@@ -44,6 +48,7 @@ impl Default for Params {
             color_b: Rgb::BLACK,
             scale: 1000.0,
             seed: 0,
+            text: Text::default(),
         }
     }
 }
@@ -58,7 +63,7 @@ pub struct Effect {
 }
 
 /// All effects. The command language uses the names.
-pub static EFFECTS: [Effect; 13] = [
+pub static EFFECTS: [Effect; 15] = [
     Effect {
         name: "solid",
         func: solid,
@@ -110,6 +115,14 @@ pub static EFFECTS: [Effect; 13] = [
     Effect {
         name: "fireworks",
         func: fireworks,
+    },
+    Effect {
+        name: "text",
+        func: text,
+    },
+    Effect {
+        name: "text_rainbow",
+        func: text_rainbow,
     },
 ];
 
@@ -232,6 +245,7 @@ pub(crate) mod tests {
             color_b: B,
             scale: 1000.0,
             seed: 7,
+            text: Text::default(),
         }
     }
 
@@ -275,8 +289,8 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn table_has_thirteen_unique_names() {
-        let names: [&str; 13] = core::array::from_fn(|i| EFFECTS[i].name);
+    fn table_has_fifteen_unique_names() {
+        let names: [&str; 15] = core::array::from_fn(|i| EFFECTS[i].name);
         assert_eq!(
             names,
             [
@@ -292,7 +306,9 @@ pub(crate) mod tests {
                 "aurora",
                 "sweep",
                 "candy",
-                "fireworks"
+                "fireworks",
+                "text",
+                "text_rainbow"
             ]
         );
     }
@@ -306,7 +322,9 @@ pub(crate) mod tests {
             names.push(effect.name);
         }
         assert_eq!(names[0], "rainbow_height");
-        assert_eq!(names[EFFECTS.len() - 2], "fireworks");
+        assert_eq!(names[EFFECTS.len() - 4], "fireworks");
+        assert_eq!(names[EFFECTS.len() - 3], "text");
+        assert_eq!(names[EFFECTS.len() - 2], "text_rainbow");
         assert_eq!(names[EFFECTS.len() - 1], "rainbow_height");
         assert!(!names.contains(&"solid"));
     }

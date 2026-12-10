@@ -19,6 +19,7 @@ pub mod dns;
 pub mod effect;
 mod effects_fireworks;
 mod effects_more;
+mod effects_text;
 pub mod engine;
 pub mod font;
 pub mod frame;
@@ -49,6 +50,7 @@ pub mod stack;
 pub mod storage;
 #[cfg(any(test, feature = "std"))]
 pub mod testing;
+pub mod text;
 pub mod vec3;
 pub mod wire;
 

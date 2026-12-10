@@ -731,7 +731,8 @@ mod tests {
         let names: std::vec::Vec<&str> = (1..=EFFECTS.len() as u64)
             .map(|n| effect_after(&mut engine, T0 + n * 1000))
             .collect();
-        assert_eq!(names[EFFECTS.len() - 2], "fireworks");
+        assert_eq!(names[EFFECTS.len() - 4], "fireworks");
+        assert_eq!(names[EFFECTS.len() - 2], "text_rainbow");
         assert_eq!(names[EFFECTS.len() - 1], "rainbow_height");
         assert!(!names.contains(&"solid"));
     }
