@@ -11,6 +11,7 @@ pub use crate::effects_fireworks::fireworks;
 pub use crate::effects_more::{aurora, candy, fire, snow, sweep, twinkle};
 pub use crate::effects_text::{emoji_all, text, text_rainbow};
 use crate::frame::{Frame, PixelPos};
+use crate::layout::Layout;
 use crate::text::Text;
 use crate::vec3::Vec3;
 
@@ -38,6 +39,8 @@ pub struct Params {
     pub seed: u32,
     /// The text of the effects `text` and `text_rainbow`.
     pub text: Text,
+    /// The place and the motion of the text.
+    pub layout: Layout,
 }
 
 impl Default for Params {
@@ -49,6 +52,7 @@ impl Default for Params {
             scale: 1000.0,
             seed: 0,
             text: Text::default(),
+            layout: Layout::default(),
         }
     }
 }
@@ -250,6 +254,7 @@ pub(crate) mod tests {
             scale: 1000.0,
             seed: 7,
             text: Text::default(),
+            layout: crate::layout::Layout::default(),
         }
     }
 
