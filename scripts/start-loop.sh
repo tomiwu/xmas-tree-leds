@@ -134,6 +134,10 @@ GH_TOKEN="$(tr -d '\n\r' < "$SECRETS/gh-pat")"
 LOOP_WEBHOOK_URL="$(tr -d '\n\r' < "$SECRETS/loop-webhook-url")"
 LOOP_WEBHOOK_KEY="$(tr -d '\n\r' < "$SECRETS/loop-webhook-key")"
 export GH_TOKEN LOOP_WEBHOOK_URL LOOP_WEBHOOK_KEY
+# Model selection (project-blueprint v0.4): Claude Code stays the primary agent; the Cursor CLI fallback chain is on
+# when .sandcastle/.env has CURSOR_API_KEY. The fallback model ids are in .sandcastle/lib/chain.mts.
+export AGENT_PRIMARY="${AGENT_PRIMARY:-claude}"
+export CURSOR_FALLBACK="${CURSOR_FALLBACK:-1}"
 export PROJECT="$NAME" STATE_DIR="$STATE" STATUS_FILE="$STATE/${NAME}-loop.status.json" SANDCASTLE_IMAGE="$IMAGE" LOOP_WORKERS=1
 # git on the host uses the PAT from GH_TOKEN (no token in git config).
 git config --local credential.helper '!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f'
