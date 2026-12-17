@@ -14,6 +14,7 @@ use tree_core::api::{
     read_body,
 };
 use tree_core::auth::Authorization;
+use tree_core::cors::{self, CorsHeaders, CorsRequest, MAX_AGE};
 
 use crate::captive;
 use crate::nvs::NvsStore;
@@ -65,22 +66,91 @@ fn api_method(method: HttpMethod) -> Method {
     }
 }
 
+/// Send a CORS preflight answer: 204 with no body and the CORS headers.
+fn send_preflight(
+    request: Request<&mut EspHttpConnection<'_>>,
+    cors: &CorsHeaders<'_>,
+) -> Result<(), EspIOError> {
+    let mut headers = std::vec![("Cache-Control", "no-store")];
+    add_cors(&mut headers, cors);
+    let mut writer = request.into_response(204, None, &headers)?;
+    writer.write_all(b"")
+}
+
+/// Add the CORS headers that `cors` asks for.
+fn add_cors<'a>(headers: &mut Vec<(&'a str, &'a str)>, cors: &CorsHeaders<'a>) {
+    if let Some(origin) = cors.allow_origin {
+        headers.push(("Access-Control-Allow-Origin", origin));
+    }
+    if cors.vary {
+        headers.push(("Vary", "Origin"));
+    }
+    if cors.preflight {
+        headers.push(("Access-Control-Allow-Methods", "POST, GET, OPTIONS"));
+        headers.push((
+            "Access-Control-Allow-Headers",
+            "Content-Type, Authorization",
+        ));
+        headers.push(("Access-Control-Max-Age", MAX_AGE));
+    }
+    if cors.private_network {
+        headers.push(("Access-Control-Allow-Private-Network", "true"));
+    }
+}
+
+/// The CORS headers of the request, as owned text. The request is moved when the answer is sent.
+struct CorsInput {
+    origin: Option<String>,
+    private_network: bool,
+    preflight: bool,
+}
+
+impl CorsInput {
+    /// Read the CORS headers of the request.
+    fn read(request: &Request<&mut EspHttpConnection<'_>>) -> Self {
+        Self {
+            origin: request.header("Origin").map(str::to_string),
+            private_network: request
+                .header("Access-Control-Request-Private-Network")
+                .is_some_and(|value| value.eq_ignore_ascii_case("true")),
+            preflight: request.method() == HttpMethod::Options,
+        }
+    }
+
+    /// Return the CORS headers of the answer for `path`.
+    fn headers(&self, path: &str) -> CorsHeaders<'_> {
+        let request = CorsRequest {
+            origin: self.origin.as_deref(),
+            private_network: self.private_network,
+            preflight: self.preflight,
+        };
+        cors::headers(&request, path)
+    }
+
+    fn is_preflight(&self) -> bool {
+        self.preflight
+    }
+}
+
 /// Send the response. A page is sent as gzip.
 fn send(
     request: Request<&mut EspHttpConnection<'_>>,
     response: &Response<'_>,
+    cors: &CorsHeaders<'_>,
 ) -> Result<(), EspIOError> {
     let (bytes, is_page) = match response.body {
         Body::Page(page) => (page_gz(page), true),
         Body::Bytes(bytes) => (bytes, false),
     };
-    let headers = [
+    let mut headers = std::vec![
         ("Content-Type", response.content_type),
         ("Cache-Control", "no-store"),
-        ("Content-Encoding", "gzip"),
     ];
-    let count = if is_page { 3 } else { 2 };
-    let mut writer = request.into_response(response.status, None, &headers[..count])?;
+    if is_page {
+        headers.push(("Content-Encoding", "gzip"));
+    }
+    add_cors(&mut headers, cors);
+    let mut writer = request.into_response(response.status, None, &headers)?;
     writer.write_all(bytes)
 }
 
@@ -100,7 +170,7 @@ fn serve_ota(
     mut request: Request<&mut EspHttpConnection<'_>>,
 ) -> Result<(), EspIOError> {
     let result = ota::upload(ota, |buf| request.read(buf));
-    send(request, &Response::ota(result))
+    send(request, &Response::ota(result), &CorsHeaders::default())
 }
 
 /// Check the token. A denied request gets one log line. The line has no token.
@@ -132,8 +202,13 @@ fn serve(
     let method = api_method(request.method());
     let path = request.uri().to_string();
     let authorization = request.header("Authorization").map(str::to_string);
+    let input = CorsInput::read(&request);
+    let cors = input.headers(&path);
+    if input.is_preflight() {
+        return send_preflight(request, &cors);
+    }
     if is_denied(engine, method, &path, authorization.as_deref()) {
-        return send(request, &Response::unauthorized());
+        return send(request, &Response::unauthorized(), &cors);
     }
     if method == Method::Post && path.split('?').next() == Some(OTA_PATH) {
         return serve_ota(ota, request);
@@ -141,7 +216,7 @@ fn serve(
     // The body lives on the heap: a map upload is 8 KB and the stack of the HTTP task is small.
     let mut body = vec![0u8; MAX_UPLOAD + 1];
     let Ok(length) = read_body(|buf| request.read(buf), &mut body) else {
-        return send(request, &Response::bad_body());
+        return send(request, &Response::bad_body(), &cors);
     };
     let mut out = Buffer::default();
     let response = {
@@ -158,7 +233,7 @@ fn serve(
         .filter(|_| captive::is_active(engine));
     match redirect {
         Some(location) => send_redirect(request, location),
-        None => send(request, &response),
+        None => send(request, &response, &cors),
     }
 }
 
@@ -178,7 +253,12 @@ pub fn start_server(
     };
     // `new` gives `EspIOError`. It holds the `EspError` of ESP-IDF.
     let mut server = EspHttpServer::new(&config).map_err(|error| error.0)?;
-    for method in [HttpMethod::Get, HttpMethod::Post, HttpMethod::Delete] {
+    for method in [
+        HttpMethod::Get,
+        HttpMethod::Post,
+        HttpMethod::Delete,
+        HttpMethod::Options,
+    ] {
         let engine = Arc::clone(engine);
         let ota = Arc::clone(ota);
         server.fn_handler("/*", method, move |request| serve(&engine, &ota, request))?;

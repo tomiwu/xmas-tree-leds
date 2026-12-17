@@ -13,6 +13,7 @@ use crate::layout::{Layout, load_layout};
 use crate::look::{Look, load_look};
 use crate::map::{MapError, clear_map, default_positions, load_positions, save_map};
 use crate::net_info::NetInfo;
+use crate::notes::Notes;
 use crate::playlist::Playlist;
 use crate::ports::{KvStore, PixelSink, StoreError};
 use crate::power::{effective_percent, limit_power};
@@ -202,6 +203,7 @@ pub struct Engine<S: PixelSink, K: KvStore> {
     scan: Scan,
     game: Game,
     playlist: Playlist,
+    notes: Notes,
     auth: Auth,
     schedule: Option<Schedule>,
     /// True when the last wall-clock reading had a time.
@@ -244,6 +246,7 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
             scan: Scan::default(),
             game: Game::default(),
             playlist: Playlist::default(),
+            notes: Notes::default(),
             auth,
             schedule,
             time_known: false,
@@ -395,6 +398,10 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
 
     /// Do one command. Return the reply.
     pub fn execute(&mut self, command: Command) -> Result<Reply, ParseError> {
+        if let Command::Note(note) = command {
+            self.notes.add(note, self.now_ms);
+            return Ok(Reply::Done);
+        }
         if command == Command::Status {
             return Ok(Reply::Status(self.shown_status()));
         }
@@ -523,6 +530,7 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
                 &self.params,
             );
         }
+        self.notes.draw(&mut self.frame, &self.positions, now_ms);
         self.limit_output(self.brightness, now_ms);
     }
 }
@@ -1346,6 +1354,45 @@ mod tests {
             let _ = engine.execute_line(&line);
             engine.tick(now);
         }
+    }
+    #[test]
+    fn a_note_lights_a_band_over_the_effect_and_writes_no_flash() {
+        let mut engine = engine();
+        engine.execute_line("effect solid").unwrap();
+        engine.execute_line("color a 000000").unwrap();
+        engine.tick(1000);
+        let saved = engine.store.entries.clone();
+        engine.execute_line("note 1 ff0000").unwrap();
+        engine.tick(1000);
+        let frame = engine.sink().frames.last().unwrap().clone();
+        assert_eq!(frame.pixels()[2], Rgb::new(255, 0, 0));
+        assert_eq!(frame.pixels()[0], Rgb::BLACK);
+        assert_eq!(engine.store.entries, saved);
+        // After the fade time the note is gone.
+        engine.tick(1600);
+        let frame = engine.sink().frames.last().unwrap().clone();
+        assert_eq!(frame.pixels()[2], Rgb::BLACK);
+    }
+
+    #[test]
+    fn a_note_does_not_change_the_effect_and_does_not_stop_a_game() {
+        let mut engine = engine();
+        engine.execute_line("effect snow").unwrap();
+        engine.execute_line("game snake start").unwrap();
+        engine.execute_line("note 0.5 00ff00 600 0.5").unwrap();
+        let status = engine.status();
+        assert_eq!(status.effect, "snow");
+        assert_ne!(status.game, GamePhase::Off);
+    }
+
+    #[test]
+    fn notes_are_not_drawn_when_the_tree_is_off() {
+        let mut engine = engine();
+        engine.execute_line("off").unwrap();
+        engine.execute_line("note 1 ff0000").unwrap();
+        engine.tick(10);
+        let frame = engine.sink().frames.last().unwrap().clone();
+        assert!(frame.pixels().iter().all(|p| *p == Rgb::BLACK));
     }
 }
 

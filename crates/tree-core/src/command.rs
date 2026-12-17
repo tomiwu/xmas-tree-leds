@@ -13,6 +13,7 @@ use crate::layout::{
 };
 use crate::look::{CUSTOM, Palette, SCALE_MAX_MM, SCALE_MIN_MM, find_palette};
 use crate::net::{Credentials, NetError};
+use crate::notes::{DEFAULT_MS, MAX_MS, MIN_MS, Note};
 use crate::order::ColorOrder;
 use crate::playlist::MAX_AUTO_SECONDS;
 use crate::ports::StoreError;
@@ -30,7 +31,7 @@ pub enum Slot {
 }
 
 /// A command for the engine. The `Debug` text of `Wifi` does not show the password.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Command {
     On,
     Off,
@@ -87,6 +88,8 @@ pub enum Command {
     Text(Text),
     /// Change the place or the motion of the text.
     TextLayout(LayoutChange),
+    /// Start a short fading band of colour at a height of the tree.
+    Note(Note),
 }
 
 /// An error from the parser.
@@ -297,6 +300,7 @@ fn parse_args(name: &str, words: &mut Words) -> Result<Command, ParseError> {
 fn parse_more(name: &str, words: &mut Words) -> Result<Command, ParseError> {
     match name {
         "schedule" => parse_schedule(words),
+        "note" => parse_note(words),
         "textpos" => parse_text_pos(words),
         _ => parse_with_arg(name, words),
     }
@@ -556,6 +560,51 @@ fn parse_breakout(word: &str, _words: &mut Words) -> Result<Command, ParseError>
             .map(Command::PaddleHold)
             .ok_or(ParseError::UnknownGameAction),
     }
+}
+
+/// Parse a decimal number from `min` to `max`. `nan` and `inf` are out of range.
+fn parse_unit(word: &str, min: f32, max: f32) -> Result<f32, ParseError> {
+    let value: f32 = word.parse().map_err(|_| ParseError::BadNumber)?;
+    if value >= min && value <= max {
+        Ok(value)
+    } else {
+        Err(ParseError::OutOfRange)
+    }
+}
+
+/// Parse the fade time of a note in whole milliseconds.
+fn parse_ms(word: Option<&str>) -> Result<u16, ParseError> {
+    match word {
+        Some(word) => parse_in(word, MIN_MS, MAX_MS),
+        None => Ok(DEFAULT_MS),
+    }
+}
+
+/// Parse the strength of a note, 0.0 to 1.0. A missing strength is 1.0.
+fn parse_strength(word: Option<&str>) -> Result<f32, ParseError> {
+    match word {
+        Some(word) => parse_unit(word, 0.0, 1.0),
+        None => Ok(1.0),
+    }
+}
+
+/// Parse `note <height> <rrggbb> [ms] [strength]`.
+fn parse_note(words: &mut Words) -> Result<Command, ParseError> {
+    let height = parse_unit(next_word(words)?, 0.0, 1.0)?;
+    let color = parse_hex(next_word(words)?)?;
+    note_options(height, color, words)
+}
+
+/// Parse the optional fade time and strength of a note.
+fn note_options(height: f32, color: Rgb, words: &mut Words) -> Result<Command, ParseError> {
+    let ms = parse_ms(words.next())?;
+    let strength = parse_strength(words.next())?;
+    Ok(Command::Note(Note {
+        height,
+        color,
+        ms,
+        strength,
+    }))
 }
 
 fn parse_color(words: &mut Words) -> Result<Command, ParseError> {
@@ -1057,6 +1106,58 @@ mod prog_tests {
             ("textdir 3601", ParseError::OutOfRange),
             ("textfront -3601", ParseError::OutOfRange),
             ("textfront 1 2", ParseError::ExtraArgument),
+        ];
+        for (line, error) in cases {
+            assert_eq!(parse(line), Err(error), "{line}");
+        }
+    }
+
+    fn note_of(line: &str) -> Note {
+        match parse(line) {
+            Ok(Command::Note(note)) => note,
+            other => panic!("{line}: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn note_takes_height_and_colour_and_uses_the_defaults() {
+        let note = note_of("note 0.5 ff0000");
+        assert_eq!(note.height, 0.5);
+        assert_eq!(note.color, Rgb::new(255, 0, 0));
+        assert_eq!(note.ms, DEFAULT_MS);
+        assert_eq!(note.strength, 1.0);
+        assert_eq!(note_of("note 0 00FF00").height, 0.0);
+        assert_eq!(note_of("note 1 00ff00").height, 1.0);
+    }
+
+    #[test]
+    fn note_takes_the_fade_time_and_the_strength() {
+        let note = note_of("note 0.25 37474f 1200 0.5");
+        assert_eq!((note.ms, note.strength), (1200, 0.5));
+        assert_eq!(note_of("note 0.25 37474f 50").ms, MIN_MS);
+        assert_eq!(note_of("note 0.25 37474f 10000").ms, MAX_MS);
+        assert_eq!(note_of("  note   0.25 37474f  ").ms, DEFAULT_MS);
+    }
+
+    #[test]
+    fn note_refuses_bad_values() {
+        use ParseError::*;
+        let cases = [
+            ("note", MissingArgument),
+            ("note 0.5", MissingArgument),
+            ("note 1.5 ff0000", OutOfRange),
+            ("note -0.1 ff0000", OutOfRange),
+            ("note nan ff0000", OutOfRange),
+            ("note inf ff0000", OutOfRange),
+            ("note abc ff0000", BadNumber),
+            ("note 0.5 ff00", BadColor),
+            ("note 0.5 ff0000 10", OutOfRange),
+            ("note 0.5 ff0000 20000", OutOfRange),
+            ("note 0.5 ff0000 1.5", BadNumber),
+            ("note 0.5 ff0000 600 1.5", OutOfRange),
+            ("note 0.5 ff0000 600 -1", OutOfRange),
+            ("note 0.5 ff0000 600 x", BadNumber),
+            ("note 0.5 ff0000 600 1 1", ExtraArgument),
         ];
         for (line, error) in cases {
             assert_eq!(parse(line), Err(error), "{line}");
