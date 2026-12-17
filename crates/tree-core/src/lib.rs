@@ -15,6 +15,7 @@ pub mod buf;
 pub mod color;
 pub mod command;
 pub mod config;
+pub mod cors;
 pub mod dns;
 pub mod effect;
 mod effects_fireworks;
