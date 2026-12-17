@@ -32,6 +32,7 @@ pub mod look;
 pub mod map;
 pub mod net;
 pub mod net_info;
+pub mod notes;
 pub mod order;
 pub mod ota;
 pub mod place;
