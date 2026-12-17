@@ -35,7 +35,7 @@ The state files are not in `/tmp`, because a box restore clears `/tmp`.
 - A stale `blocked` label is removed when every "Blocked by #N" issue is closed.
 - A failed issue gets the label `loop-failed`. The loop skips it until a human removes the label.
 - A PR that changes 0 files is closed. It does not count as work done.
-- A Claude 5-hour or weekly limit pauses the loop (`state` is `limit_wait`) until the reset time plus one minute. The same issue is retried then. The issue is not marked as failed. A container fault (`crun`, `OCI runtime`) is not a limit: the loop stops and posts `loop_crashed`.
+- A Claude 5-hour or weekly limit pauses the loop (`state` is `limit_wait`) until the reset time plus one minute. The same issue is retried then. The issue is not marked as failed. When the fallback chain can run (project-blueprint v0.4, PRD D9), a Claude limit changes the loop to the local Cursor CLI fallback chain, and the loop goes back to Claude at the start of a phase after the reset. A container fault (`crun`, `OCI runtime`) is not a limit: the loop stops and posts `loop_crashed`.
 - GitHub and git network errors are retried with backoff (2, 4, 8 s).
 - The loop reads the required checks from branch protection. It merges only when every required check has conclusion `success` (a skipped job is allowed) on the exact head SHA, with `gh pr merge --squash --match-head-commit <sha>`. It never uses an admin override. If no job started or a billing annotation exists, the loop stops with `loop_crashed` and does not spend a fixer try.
 - The author is Claude Code (`CLAUDE_MODEL`). The reviewer is another model (`REVIEW_CLAUDE_MODEL`, or a Cursor CLI model from `REVIEW_CURSOR_MODELS`). The loop refuses to start when both are the same.

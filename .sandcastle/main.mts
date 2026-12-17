@@ -13,8 +13,10 @@
 //   4. Push, open the PR ("pr_opened"), wait up to CI_WAIT_MINUTES for GitHub Actions. On a CI failure the fixer gets
 //      the failed job logs (up to MAX_FIX_ATTEMPTS). If no job started or a billing annotation exists, the loop stops
 //      with a blocker (no fixer try). Green CI: squash merge, delete the branch, close the issue.
-//   5. A Claude 5-hour or weekly limit pauses the loop until the reset time ("limit_wait"). The same issue is retried
-//      after the reset. It is not marked as failed.
+//   5. A Claude 5-hour or weekly limit changes the loop to the local Cursor CLI fallback chain (project-blueprint v0.4,
+//      see lib/chain.mts). The loop goes back to Claude at the start of a phase after the reset. If no fallback can run
+//      (no CURSOR_API_KEY in .sandcastle/.env, CURSOR_FALLBACK=0, or every fallback fails), the loop pauses until the
+//      reset time ("limit_wait"). The same issue is retried after the reset. It is not marked as failed.
 //   6. No ready issue: post "loop_idle" once, poll every IDLE_POLL_MINUTES. Idle polls do not count for MAX_ITERATIONS.
 //      No open Sandcastle issue: post "done" and stop.
 // Events (pr_opened, ci_failed, loop_idle, loop_crashed, done) go to LOOP_WEBHOOK_URL with "Authorization: Bearer
@@ -33,6 +35,10 @@ import type { Ci, CheckRun } from "./lib/checks.mts";
 import { BLOCKED_LABEL, FAILED_LABEL, blockers, orderReady, shouldStopForCap, staleBlocked } from "./lib/issues.mts";
 import type { Issue } from "./lib/issues.mts";
 import { MODEL_NOT_AVAILABLE, classifyFailure, formatWarsaw, parseResetTime } from "./lib/limit.mts";
+import {
+  agentBeforePhase, agentLabel, buildChain, isDisallowedCursorModel, nextAgentAfterStall, parseCursorModels, pickReviewModel,
+} from "./lib/chain.mts";
+import type { Agent } from "./lib/chain.mts";
 import { parseEnvFile, redact, redactFolder, secretValues, wrapStream } from "./lib/redact.mts";
 import { failureText, isTransientOutcome, retrySync } from "./lib/retry.mts";
 import { IdleWatch, MIN, descendants } from "./lib/watch.mts";
@@ -43,8 +49,13 @@ const STATUS_FILE = process.env.STATUS_FILE ?? join(STATE_DIR, `${PROJECT}-loop.
 const LIMIT_FILE = join(STATE_DIR, `${PROJECT}-limit.json`);
 const IMAGE = process.env.SANDCASTLE_IMAGE ?? `localhost/sandcastle:${PROJECT}`;
 const CLAUDE_MODEL = process.env.CLAUDE_MODEL ?? "claude-sonnet-5-5";
-const REVIEW_CURSOR_MODELS = (process.env.REVIEW_CURSOR_MODELS ?? "grok-4.7-high,cursor-grok-4.6-high")
-  .split(",").map((m) => m.trim()).filter(Boolean);
+// Review models from REVIEW_CURSOR_MODELS. Composer 2.5, Grok and -fast ids are not allowed (blueprint v0.4).
+const REVIEW_CURSOR_MODELS = (process.env.REVIEW_CURSOR_MODELS ?? "")
+  .split(",").map((m) => m.trim()).filter(Boolean).filter((m) => {
+    if (!isDisallowedCursorModel(m)) return true;
+    console.log(`Review model ${m} is not allowed (no Composer 2.5, no Grok, no -fast). Skip it.`);
+    return false;
+  });
 const REVIEW_CLAUDE_MODEL = process.env.REVIEW_CLAUDE_MODEL ?? "opus";
 const MAX_FIX_ATTEMPTS = Number(process.env.MAX_FIX_ATTEMPTS ?? "3");
 const MAX_ITERATIONS = Number(process.env.MAX_ITERATIONS ?? "0");
@@ -358,44 +369,186 @@ class LimitError extends Error {}
 class RuntimeFault extends Error {}
 
 type RunOptions = Omit<Parameters<sandcastle.Sandbox["run"]>[0], "agent">;
+type RunResult = Awaited<ReturnType<sandcastle.Sandbox["run"]>>;
 
-async function runClaude(box: sandcastle.Sandbox, options: RunOptions, model = CLAUDE_MODEL) {
-  const started = Date.now();
+// ---------- agent chain (project-blueprint v0.4) ----------
+
+// Sandcastle copies the keys of .sandcastle/.env into the container. The Cursor CLI can log in only when that file
+// has CURSOR_API_KEY. Never log the value.
+function cursorKeyInEnvFile(): boolean {
   try {
-    return await box.run({ ...options, agent: sandcastle.claudeCode(model, { effort: "high" }) });
-  } catch (e) {
-    const text = `${e}\n${tryLogText(options.name ?? "", started)}`;
-    const kind = classifyFailure(text);
-    if (kind === "limit") throw new LimitError(text);
-    if (kind === "runtime") throw new RuntimeFault(text.slice(0, 400));
-    throw e;
+    const line = readFileSync(".sandcastle/.env", "utf8").split("\n").find((l) => /^\s*CURSOR_API_KEY\s*=/.test(l)) ?? "";
+    return line.replace(/^[^=]*=/, "").trim().replace(/^["']|["']$/g, "").length > 0;
+  } catch { return false; }
+}
+
+const CURSOR_MODELS = parseCursorModels(process.env.CURSOR_MODELS ?? process.env.CURSOR_MODEL);
+const CURSOR_READY = (process.env.CURSOR_FALLBACK ?? "1") !== "0" && cursorKeyInEnvFile();
+const CHAIN = buildChain(CLAUDE_MODEL, CURSOR_MODELS, CURSOR_READY);
+// Review during the fallback: Luna first, then Hydrogen. pickReviewModel skips the author model.
+const FALLBACK_REVIEW_MODELS = parseCursorModels(process.env.CURSOR_REVIEW_MODEL ?? "gpt-6-luna-medium,gemini-4-hydrogen-medium");
+
+console.log(
+  `Agent chain: ${CHAIN.map(agentLabel).join(" -> ")}.` +
+    (CURSOR_READY
+      ? ` A Claude limit changes to the Cursor CLI until the reset. Fallback review: ${FALLBACK_REVIEW_MODELS.join(" or ")}.`
+      : " Cursor CLI fallback is off (no CURSOR_API_KEY in .sandcastle/.env, or CURSOR_FALLBACK=0)."),
+);
+
+// Index in CHAIN of the agent that runs the next phase.
+let agentIndex = 0;
+// Wall-clock time (ms) when the Claude limit resets. Undefined: Claude has no known limit.
+let claudeResetAtMs: number | undefined;
+// Name of the author of the current issue (for the PR text).
+let author = agentLabel(CHAIN[0]);
+
+// A stall of a Cursor fallback model: a limit, a model that is not available, or a login error.
+const CURSOR_STALL = /usage limit|rate limit|limit reached|hit your (?:[\w-]+ ){0,2}limit|quota|not logged in|authentication required|unauthorized/i;
+
+// At the start of a phase: go back to Claude when the reset time has passed.
+function beginPhase() {
+  const back = agentBeforePhase(CHAIN, agentIndex, claudeResetAtMs, Date.now());
+  if (back === agentIndex) return;
+  console.log(`The Claude limit reset time has passed. Change from ${agentLabel(CHAIN[agentIndex])} back to ${agentLabel(CHAIN[back])}.`);
+  agentIndex = back;
+  claudeResetAtMs = undefined;
+}
+
+// Time until which the loop pauses when no agent is left: the known Claude reset, the reset in the text, or 30 min.
+function pauseTarget(text: string): Date {
+  if (claudeResetAtMs !== undefined && claudeResetAtMs > Date.now()) return new Date(claudeResetAtMs);
+  const reset = parseResetTime(text);
+  return reset ? new Date(reset.getTime() + LIMIT_MARGIN_MS) : new Date(Date.now() + LIMIT_FALLBACK_MS);
+}
+
+// No agent is left after a Claude limit (or after every fallback failed): pause until the Claude reset.
+function giveUp(text: string): never {
+  const until = pauseTarget(text);
+  claudeResetAtMs = undefined;
+  agentIndex = 0;
+  throw new LimitError(`${text}\nresume_at=${until.toISOString()}`);
+}
+
+// Remember the Claude reset time from the limit text of this try.
+function noteClaudeLimit(text: string) {
+  const reset = parseResetTime(text);
+  claudeResetAtMs = reset ? reset.getTime() + LIMIT_MARGIN_MS : Date.now() + LIMIT_FALLBACK_MS;
+  console.log(`Claude limit: Claude is free again at ${formatWarsaw(new Date(claudeResetAtMs))}.`);
+}
+
+// Move to the next agent after a stall. Throws LimitError (pause) when no agent is left.
+function advanceAfterStall(text: string) {
+  const next = nextAgentAfterStall(CHAIN, agentIndex);
+  if (next < 0) giveUp(text);
+  console.log(`Change from ${agentLabel(CHAIN[agentIndex])} to ${agentLabel(CHAIN[next])} and run the phase again.`);
+  agentIndex = next;
+}
+
+// Run one author or fixer phase with the current agent of the chain.
+async function runAgent(box: sandcastle.Sandbox, options: RunOptions): Promise<RunResult> {
+  beginPhase();
+  for (;;) {
+    const current = CHAIN[agentIndex];
+    const onCursor = current.kind === "cursor";
+    const started = Date.now();
+    let failure = "";
+    try {
+      const result = await box.run({
+        ...options,
+        agent: onCursor ? sandcastle.cursor(current.model) : sandcastle.claudeCode(current.model, { effort: "high" }),
+      });
+      const log = tryLogText(options.name ?? "", started);
+      const stalled = onCursor
+        ? MODEL_NOT_AVAILABLE.test(log) || classifyFailure(log) === "limit" || CURSOR_STALL.test(log)
+        : classifyFailure(log) === "limit" && !result.commits.length;
+      if (!stalled) {
+        if (!onCursor || options.name === "implementer") author = agentLabel(current);
+        return result;
+      }
+      failure = `stall text in the agent log: ${log.slice(-300)}`;
+    } catch (e) {
+      const text = `${e}\n${tryLogText(options.name ?? "", started)}`;
+      const kind = classifyFailure(text);
+      // A container fault is not a limit and not a stall.
+      if (kind === "runtime") throw new RuntimeFault(text.slice(0, 400));
+      if (!onCursor && kind !== "limit") throw e;
+      failure = text;
+    }
+    console.log(`${agentLabel(current)} stalled in ${options.name ?? "phase"}: ${failure.slice(0, 300)}`);
+    if (!onCursor && classifyFailure(failure) === "limit") noteClaudeLimit(failure);
+    advanceAfterStall(failure);
   }
 }
 
 // Name of the reviewer of the current issue (for the PR text).
 let reviewer = `Claude Code (${REVIEW_CLAUDE_MODEL})`;
 
-// Review by a second agent: Cursor CLI models first (when REVIEW_CURSOR_MODELS has any), else Claude Code.
-async function runReview(box: sandcastle.Sandbox, args: Record<string, string>) {
-  for (const model of REVIEW_CURSOR_MODELS) {
-    const name = `reviewer-${model}`;
-    const started = Date.now();
-    try {
-      await box.run({ name, maxIterations: 1, promptFile: "./.sandcastle/review-prompt.md", promptArgs: args, agent: sandcastle.cursor(model) });
-      const log = tryLogText(name, started);
-      if (!MODEL_NOT_AVAILABLE.test(log) && classifyFailure(log) !== "limit") {
-        console.log(`Review done with Cursor CLI (${model}).`);
-        reviewer = `Cursor CLI (${model})`;
-        return;
-      }
-      console.log(`Review model ${model} is not available. Try the next one.`);
-    } catch (e) {
-      console.log(`Review with ${model} failed: ${`${e}`.slice(0, 200)}. Try the next one.`);
+// One review try with a Cursor CLI model. True when the review is done.
+async function tryCursorReview(box: sandcastle.Sandbox, model: string, args: Record<string, string>): Promise<boolean> {
+  const name = `reviewer-${model}`;
+  const started = Date.now();
+  try {
+    await box.run({ name, maxIterations: 1, promptFile: "./.sandcastle/review-prompt.md", promptArgs: args, agent: sandcastle.cursor(model) });
+    const log = tryLogText(name, started);
+    if (!MODEL_NOT_AVAILABLE.test(log) && classifyFailure(log) !== "limit" && !CURSOR_STALL.test(log)) {
+      console.log(`Review done with Cursor CLI (${model}).`);
+      reviewer = `Cursor CLI (${model})`;
+      return true;
     }
+    console.log(`Review model ${model} is not available. Try the next one.`);
+  } catch (e) {
+    if (classifyFailure(`${e}`) === "runtime") throw new RuntimeFault(`${e}`.slice(0, 400));
+    console.log(`Review with ${model} failed: ${`${e}`.slice(0, 200)}. Try the next one.`);
   }
+  return false;
+}
+
+// Review by a second agent, always a different model than the author.
+// Claude author: Cursor CLI models from REVIEW_CURSOR_MODELS, else Claude Code (REVIEW_CLAUDE_MODEL).
+// Cursor fallback author: a different allowed Cursor model (FALLBACK_REVIEW_MODELS, then the chain).
+async function runReview(box: sandcastle.Sandbox, args: Record<string, string>) {
+  beginPhase();
+  const current: Agent = CHAIN[agentIndex];
+  if (current.kind === "cursor") {
+    if (await reviewWithFallbackModels(box, args, current.model)) return;
+    giveUp(`No fallback review model could review the work of ${agentLabel(current)}.`);
+  }
+  for (const model of REVIEW_CURSOR_MODELS) {
+    if (await tryCursorReview(box, model, args)) return;
+  }
+  await reviewWithClaude(box, args);
+}
+
+// Try each allowed review model that differs from the author. True when one review is done.
+async function reviewWithFallbackModels(box: sandcastle.Sandbox, args: Record<string, string>, authorModel: string): Promise<boolean> {
+  const candidates = [...FALLBACK_REVIEW_MODELS, ...CURSOR_MODELS];
+  const order = candidates.filter((m, i) => candidates.indexOf(m) === i && pickReviewModel(authorModel, [m]));
+  for (const model of order) {
+    if (await tryCursorReview(box, model, args)) return true;
+  }
+  return false;
+}
+
+async function reviewWithClaude(box: sandcastle.Sandbox, args: Record<string, string>) {
   console.log(`Review with Claude Code (${REVIEW_CLAUDE_MODEL}).`);
   reviewer = `Claude Code (${REVIEW_CLAUDE_MODEL})`;
-  await runClaude(box, { name: "reviewer-claude", maxIterations: 1, promptFile: "./.sandcastle/review-prompt.md", promptArgs: args }, REVIEW_CLAUDE_MODEL);
+  const started = Date.now();
+  try {
+    await box.run({ name: "reviewer-claude", maxIterations: 1, promptFile: "./.sandcastle/review-prompt.md", promptArgs: args,
+      agent: sandcastle.claudeCode(REVIEW_CLAUDE_MODEL, { effort: "high" }) });
+    return;
+  } catch (e) {
+    const text = `${e}\n${tryLogText("reviewer-claude", started)}`;
+    const kind = classifyFailure(text);
+    if (kind === "runtime") throw new RuntimeFault(text.slice(0, 400));
+    if (kind !== "limit") throw e;
+    if (!CURSOR_READY) throw new LimitError(text);
+    // The Claude review hit the limit: review with a different allowed Cursor model until the reset.
+    noteClaudeLimit(text);
+    agentIndex = nextAgentAfterStall(CHAIN, 0);
+    if (await reviewWithFallbackModels(box, args, CLAUDE_MODEL)) return;
+    giveUp(text);
+  }
 }
 
 async function runChecks(box: sandcastle.Sandbox): Promise<{ ok: boolean; log: string }> {
@@ -424,7 +577,7 @@ async function implement(issue: Issue, branch: string): Promise<boolean> {
   const args = { ISSUE: String(issue.number), BRANCH: branch };
   return withSandbox(branch, async (box) => {
     setState("implementing");
-    const impl = await runClaude(box, { name: "implementer", maxIterations: 1, promptFile: "./.sandcastle/implement-prompt.md", promptArgs: args });
+    const impl = await runAgent(box, { name: "implementer", maxIterations: 1, promptFile: "./.sandcastle/implement-prompt.md", promptArgs: args });
     if (!impl.commits.length) { console.log(`No commits for #${issue.number}.`); return false; }
     setState("reviewing");
     await runReview(box, args);
@@ -435,7 +588,7 @@ async function implement(issue: Issue, branch: string): Promise<boolean> {
       console.log(`Local checks failed for #${issue.number} (attempt ${attempt}).`);
       if (attempt === MAX_FIX_ATTEMPTS) return false;
       setState("fixing", { attempt: attempt + 1 });
-      await runClaude(box, { name: `fixer-${attempt + 1}`, maxIterations: 1, promptFile: "./.sandcastle/fix-prompt.md", promptArgs: { ...args, CHECK_LOG: result.log.slice(-12_000) } });
+      await runAgent(box, { name: `fixer-${attempt + 1}`, maxIterations: 1, promptFile: "./.sandcastle/fix-prompt.md", promptArgs: { ...args, CHECK_LOG: result.log.slice(-12_000) } });
     }
     return false;
   });
@@ -454,7 +607,7 @@ async function driveCi(issue: Issue, branch: string, url: string): Promise<boole
     const log = failedCiLog(url);
     prepareBranch(branch);
     setState("fixing_ci", { attempt: attempt + 1 });
-    await withSandbox(branch, (box) => runClaude(box, {
+    await withSandbox(branch, (box) => runAgent(box, {
       name: `ci-fixer-${attempt + 1}`, maxIterations: 1, promptFile: "./.sandcastle/fix-prompt.md",
       promptArgs: { ISSUE: String(issue.number), BRANCH: branch, CHECK_LOG: log },
     }));
@@ -538,6 +691,8 @@ async function finishWithoutCommits(issue: Issue, branch: string): Promise<strin
 // Returns "merged" | "red" | "pending" | "stuck"
 async function work(issue: Issue): Promise<string> {
   current = { issue: issue.number };
+  author = agentLabel(CHAIN[0]);
+  reviewer = `Claude Code (${REVIEW_CLAUDE_MODEL})`;
   if (isAlreadyDone(issue.number)) {
     finishedIssues.add(issue.number);
     await ensureIssueClosed(issue.number);
@@ -555,7 +710,7 @@ async function work(issue: Issue): Promise<string> {
   sh("git", ["push", "-f", "origin", branch]);
   const commits = sh("git", ["log", "--reverse", "--format=%B", `main..${branch}`]);
   const url = sh("gh", ["pr", "create", "--base", "main", "--head", branch, "--title", issue.title, "--body",
-    `This PR implements #${issue.number}.\n\n${commits}\n\nAuthor: Claude Code (${CLAUDE_MODEL}). Independent review: ${reviewer}.\nLocal checks pass in the Sandcastle image (no Xtensa toolchain; firmware builds in CI only, PRD D7).\n\nMerge rule: the loop squash-merges this PR when all required CI checks are green on the exact head SHA.\n\nCloses #${issue.number}`]);
+    `This PR implements #${issue.number}.\n\n${commits}\n\nAuthor: ${author}. Independent review: ${reviewer}.\nLocal checks pass in the Sandcastle image (no Xtensa toolchain; firmware builds in CI only, PRD D7).\n\nMerge rule: the loop squash-merges this PR when all required CI checks are green on the exact head SHA.\n\nCloses #${issue.number}`]);
   current.pr = url;
   console.log(`PR: ${url}`);
   await post("pr_opened", { issue: issue.number, pr: url });
@@ -585,8 +740,10 @@ async function pauseUntil(resumeAt: Date, reason: string) {
 }
 
 async function handleLimit(e: LimitError) {
+  // giveUp stores the planned resume time (the known Claude reset) in the error text.
+  const stored = e.message.match(/resume_at=(\S+)/)?.[1];
   const reset = parseResetTime(e.message);
-  const resumeAt = reset ? new Date(reset.getTime() + LIMIT_MARGIN_MS) : new Date(Date.now() + LIMIT_FALLBACK_MS);
+  const resumeAt = stored ? new Date(stored) : reset ? new Date(reset.getTime() + LIMIT_MARGIN_MS) : new Date(Date.now() + LIMIT_FALLBACK_MS);
   saveLimit(resumeAt, e.message);
   await pauseUntil(resumeAt, e.message);
 }
