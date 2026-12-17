@@ -87,7 +87,10 @@ fn add_cors<'a>(headers: &mut Vec<(&'a str, &'a str)>, cors: &CorsHeaders<'a>) {
     }
     if cors.preflight {
         headers.push(("Access-Control-Allow-Methods", "POST, GET, OPTIONS"));
-        headers.push(("Access-Control-Allow-Headers", "Content-Type, Authorization"));
+        headers.push((
+            "Access-Control-Allow-Headers",
+            "Content-Type, Authorization",
+        ));
         headers.push(("Access-Control-Max-Age", MAX_AGE));
     }
     if cors.private_network {

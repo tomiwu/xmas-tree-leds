@@ -592,6 +592,11 @@ fn parse_strength(word: Option<&str>) -> Result<f32, ParseError> {
 fn parse_note(words: &mut Words) -> Result<Command, ParseError> {
     let height = parse_unit(next_word(words)?, 0.0, 1.0)?;
     let color = parse_hex(next_word(words)?)?;
+    note_options(height, color, words)
+}
+
+/// Parse the optional fade time and strength of a note.
+fn note_options(height: f32, color: Rgb, words: &mut Words) -> Result<Command, ParseError> {
     let ms = parse_ms(words.next())?;
     let strength = parse_strength(words.next())?;
     Ok(Command::Note(Note {
