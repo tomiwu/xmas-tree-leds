@@ -134,7 +134,7 @@ fn stage(phase: f32) -> Stage {
 }
 
 /// Add two colours. A channel stops at 255.
-fn add(a: Rgb, b: Rgb) -> Rgb {
+pub(crate) fn add(a: Rgb, b: Rgb) -> Rgb {
     Rgb::new(
         a.r.saturating_add(b.r),
         a.g.saturating_add(b.g),
@@ -143,12 +143,12 @@ fn add(a: Rgb, b: Rgb) -> Rgb {
 }
 
 /// Return `color` at the part `k` of its brightness.
-fn dim(color: Rgb, k: f32) -> Rgb {
+pub(crate) fn dim(color: Rgb, k: f32) -> Rgb {
     blend(Rgb::BLACK, color, k)
 }
 
 /// Return a fully saturated colour with this hue in turns.
-fn hue_color(hue: f32) -> Rgb {
+pub(crate) fn hue_color(hue: f32) -> Rgb {
     hsv_to_rgb(Hsv::new(hue, 1.0, 1.0))
 }
 

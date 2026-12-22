@@ -62,16 +62,16 @@ fn lattice(seed: u32, i: i32, j: i32) -> f32 {
 }
 
 /// Ease a number from 0 to 1. The slope is zero at both ends.
-fn smooth(f: f32) -> f32 {
+pub(crate) fn smooth(f: f32) -> f32 {
     f * f * (3.0 - 2.0 * f)
 }
 
-fn lerp(a: f32, b: f32, k: f32) -> f32 {
+pub(crate) fn lerp(a: f32, b: f32, k: f32) -> f32 {
     a + (b - a) * k
 }
 
 /// Return a wave from 0 up to 1 and back to 0 in each cycle of `x`.
-fn triangle(x: f32) -> f32 {
+pub(crate) fn triangle(x: f32) -> f32 {
     1.0 - libm::fabsf(2.0 * fract(x) - 1.0)
 }
 

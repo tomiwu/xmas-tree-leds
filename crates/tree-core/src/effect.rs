@@ -9,7 +9,10 @@ use core::f32::consts::TAU;
 use crate::color::{Hsv, Rgb, hsv_to_rgb};
 pub use crate::effects_fireworks::fireworks;
 pub use crate::effects_more::{aurora, candy, fire, snow, sweep, twinkle};
+pub use crate::effects_orbits::orbits;
+pub use crate::effects_planets::{earth, jupiter, mars, moon, planets, saturn, sun};
 pub use crate::effects_text::{emoji_all, text, text_rainbow};
+pub use crate::effects_volume::{helix, shockwaves, tilt_plane};
 use crate::frame::{Frame, PixelPos};
 use crate::layout::Layout;
 use crate::text::Text;
@@ -67,7 +70,7 @@ pub struct Effect {
 }
 
 /// All effects. The command language uses the names.
-pub static EFFECTS: [Effect; 16] = [
+pub static EFFECTS: [Effect; 27] = [
     Effect {
         name: "solid",
         func: solid,
@@ -115,6 +118,50 @@ pub static EFFECTS: [Effect; 16] = [
     Effect {
         name: "candy",
         func: candy,
+    },
+    Effect {
+        name: "planets",
+        func: planets,
+    },
+    Effect {
+        name: "sun",
+        func: sun,
+    },
+    Effect {
+        name: "moon",
+        func: moon,
+    },
+    Effect {
+        name: "earth",
+        func: earth,
+    },
+    Effect {
+        name: "mars",
+        func: mars,
+    },
+    Effect {
+        name: "jupiter",
+        func: jupiter,
+    },
+    Effect {
+        name: "saturn",
+        func: saturn,
+    },
+    Effect {
+        name: "orbits",
+        func: orbits,
+    },
+    Effect {
+        name: "helix",
+        func: helix,
+    },
+    Effect {
+        name: "shockwaves",
+        func: shockwaves,
+    },
+    Effect {
+        name: "tilt_plane",
+        func: tilt_plane,
     },
     Effect {
         name: "fireworks",
@@ -298,8 +345,8 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn table_has_sixteen_unique_names() {
-        let names: [&str; 16] = core::array::from_fn(|i| EFFECTS[i].name);
+    fn table_has_the_unique_names() {
+        let names: [&str; 27] = core::array::from_fn(|i| EFFECTS[i].name);
         assert_eq!(
             names,
             [
@@ -315,6 +362,17 @@ pub(crate) mod tests {
                 "aurora",
                 "sweep",
                 "candy",
+                "planets",
+                "sun",
+                "moon",
+                "earth",
+                "mars",
+                "jupiter",
+                "saturn",
+                "orbits",
+                "helix",
+                "shockwaves",
+                "tilt_plane",
                 "fireworks",
                 "text",
                 "text_rainbow",
