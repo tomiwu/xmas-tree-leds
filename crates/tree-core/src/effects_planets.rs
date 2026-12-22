@@ -40,6 +40,10 @@ const LIGHT: Vec3 = Vec3::new(-0.55, 0.80, 0.25);
 /// The normal of the ring plane of Saturn in the view frame. The length is about 1.
 const RING_NORMAL: Vec3 = Vec3::new(0.24, 0.30, 0.92);
 
+/// The brightness of flat ground on the Moon. The rest of the range is for the
+/// rims of the craters, because `dim` stops at 1.
+const MOON_FLAT: f32 = 0.69;
+
 /// The craters of the Moon: the direction and the size.
 const CRATERS: [(Vec3, f32); 7] = [
     (Vec3::new(0.10, 0.95, -0.30), 0.30),
@@ -127,6 +131,14 @@ fn craters(point: Vec3) -> f32 {
     })
 }
 
+/// Return the colour of the ground of the Moon in full light. The rim of a
+/// crater is brighter than flat ground.
+fn moon_ground(point: Vec3, params: &Params) -> Rgb {
+    let maria = step(spots(point, 2.1, params), 0.55, 0.2);
+    let ground = blend(Rgb::new(240, 244, 255), Rgb::new(101, 107, 128), maria);
+    dim(ground, MOON_FLAT * craters(point))
+}
+
 /// The Moon: silver-grey ground with dark maria and craters. The line between
 /// day and night moves around the Moon.
 pub fn moon(pos: Vec3, t: f32, params: &Params) -> Rgb {
@@ -139,10 +151,8 @@ pub fn moon(pos: Vec3, t: f32, params: &Params) -> Rgb {
             ..*params
         },
     );
-    let maria = step(spots(point, 2.1, params), 0.55, 0.2);
-    let ground = blend(Rgb::new(190, 195, 210), Rgb::new(70, 75, 95), maria);
     let light = turn(LIGHT, -phase(t, params, SPIN));
-    shade(dim(ground, craters(point)), globe, light)
+    shade(moon_ground(point, params), globe, light)
 }
 
 /// Earth: blue oceans, green and brown land, and white polar caps.
@@ -297,6 +307,27 @@ mod tests {
     }
 
     #[test]
+    fn a_crater_rim_pixel_is_brighter_than_flat_ground() {
+        // At the time 0, a point on the surface is the same point on the globe.
+        let pixel = |d: Vec3, seed: u32| {
+            let pos = Vec3::new(d.x * 500.0, d.y * -500.0, CENTER_MM + d.z * 500.0 / SQUASH);
+            moon(pos, 0.0, &Params { seed, ..front(0) })
+        };
+        // Some seeds have no maria at the point. They give the brightest colour.
+        let brightest = |d: Vec3| {
+            let colors = (0..60).map(|seed| pixel(d, seed));
+            colors.max_by_key(|c| light(&[*c])).unwrap()
+        };
+        let (centre, radius) = CRATERS[0];
+        let rim = unit(centre + Vec3::new(-radius, 0.0, 0.0));
+        let flat = unit(Vec3::new(-0.35, 0.80, 0.10));
+        assert!(craters(rim) > 1.2 && craters(flat) == 1.0);
+        let (rim, flat) = (brightest(rim), brightest(flat));
+        assert!(rim.r > flat.r + 30 && rim.g > flat.g + 30 && rim.b > flat.b + 30);
+        assert!(light(&[brightest(unit(centre))]) < light(&[flat]));
+    }
+
+    #[test]
     fn the_tour_shows_each_body_and_blends() {
         let time = |place: f32| place * 100.0 / 12.0;
         for (index, body) in BODIES.iter().enumerate() {
@@ -331,7 +362,7 @@ mod tests {
             hashes,
             [
                 15314467870935351785,
-                10172336594545930838,
+                12496808880505845487,
                 16253304120841343016,
                 15344777507673939601,
                 1151029382784875294,
