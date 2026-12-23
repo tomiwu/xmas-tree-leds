@@ -93,6 +93,7 @@ flowchart LR
 | [docs/api.md](docs/api.md) | HTTP API |
 | [docs/program.md](docs/program.md) | Program language reference |
 | [docs/text.md](docs/text.md) | Text effects |
+| [docs/spheres.md](docs/spheres.md) | Planet, sphere and volume effects |
 | [docs/note.md](docs/note.md) | Note command for the piano game |
 | [docs/remote.md](docs/remote.md) | Remote control through the relay |
 | [docs/adr/](docs/adr/) | Architecture decisions |
