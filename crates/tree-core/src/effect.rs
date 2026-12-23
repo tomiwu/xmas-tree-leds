@@ -7,7 +7,9 @@
 use core::f32::consts::TAU;
 
 use crate::color::{Hsv, Rgb, hsv_to_rgb};
+pub use crate::effects_blocks::{blocks, hourglass};
 pub use crate::effects_fireworks::fireworks;
+pub use crate::effects_fluid::{bouncing_balls, lava_lamp, tornado};
 pub use crate::effects_more::{aurora, candy, fire, snow, sweep, twinkle};
 pub use crate::effects_orbits::orbits;
 pub use crate::effects_planets::{earth, jupiter, mars, moon, planets, saturn, sun};
@@ -70,7 +72,7 @@ pub struct Effect {
 }
 
 /// All effects. The command language uses the names.
-pub static EFFECTS: [Effect; 27] = [
+pub static EFFECTS: [Effect; 32] = [
     Effect {
         name: "solid",
         func: solid,
@@ -162,6 +164,26 @@ pub static EFFECTS: [Effect; 27] = [
     Effect {
         name: "tilt_plane",
         func: tilt_plane,
+    },
+    Effect {
+        name: "blocks",
+        func: blocks,
+    },
+    Effect {
+        name: "lava_lamp",
+        func: lava_lamp,
+    },
+    Effect {
+        name: "hourglass",
+        func: hourglass,
+    },
+    Effect {
+        name: "tornado",
+        func: tornado,
+    },
+    Effect {
+        name: "bouncing_balls",
+        func: bouncing_balls,
     },
     Effect {
         name: "fireworks",
@@ -346,7 +368,7 @@ pub(crate) mod tests {
 
     #[test]
     fn table_has_the_unique_names() {
-        let names: [&str; 27] = core::array::from_fn(|i| EFFECTS[i].name);
+        let names: [&str; 32] = core::array::from_fn(|i| EFFECTS[i].name);
         assert_eq!(
             names,
             [
@@ -373,6 +395,11 @@ pub(crate) mod tests {
                 "helix",
                 "shockwaves",
                 "tilt_plane",
+                "blocks",
+                "lava_lamp",
+                "hourglass",
+                "tornado",
+                "bouncing_balls",
                 "fireworks",
                 "text",
                 "text_rainbow",
