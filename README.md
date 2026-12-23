@@ -25,6 +25,7 @@ xmas-tree-leds is a standalone controller for a Christmas tree with about 500 ad
 ## Key features
 
 - **3D effects on measured positions.** A computed spiral is the default. After mapping, the effects use the measured positions from flash.
+- **32 built-in effects, including 3D planet globes and volume effects.** Localized rotating 3D globes show the Sun, the Moon, Earth, Mars, Jupiter and Saturn on the front of the tree. Extra 3D effects include orbiting spheres, falling blocks, a lava lamp, an hourglass, a tornado, bouncing balls, a double helix, shockwaves and a tilting plane. See [docs/spheres.md](docs/spheres.md).
 - **Camera mapping.** The tree lights its pixels one at a time while you record a video with a phone. The mapping code finds each pixel and computes its 3D position.
 - **Phone control page.** Plain HTML, CSS and JavaScript, served by the ESP32. It works with no internet. The tree makes its own Wi-Fi hotspot `Choinka` or joins your Wi-Fi.
 - **3D preview in the browser.** A WASM build of the same effects draws the tree on a canvas. Drag to turn it.
@@ -58,7 +59,7 @@ Checks: run `scripts/precommit.sh` before each commit. CI runs the same checks p
 
 ## How it was built
 
-The project went from the first plan to the piano link in two weeks (3 to 17 December 2026, 88 commits on `main`). Each change was one GitHub issue, built by an automated agent loop, and merged only when all CI gates were green.
+The project started on 3 December 2026. Each change was one GitHub issue, built by an automated agent loop, and merged only when all CI gates were green.
 
 1. **Core first (3 Dec).** A `no_std` core crate with a position model, a storage format, an effect engine and a text command language. The same core runs on the ESP32, in the laptop mock server and in the browser preview.
 2. **Hardware and network (4 Dec).** WS2811 output with the RMT peripheral, the Wi-Fi manager, the HTTP server, the phone control page, OTA updates and a power limiter.
@@ -66,6 +67,7 @@ The project went from the first plan to the piano link in two weeks (3 to 17 Dec
 4. **Play (5 to 8 Dec).** Snake and Breakout on a game grid built from the pixel positions.
 5. **Remote effects (8 to 9 Dec).** A signed command envelope, an outbound WebSocket client to a relay, and a small program language with a stack VM, fuel and a stack limit.
 6. **Text and music (10 to 17 Dec).** Text and pictogram effects with layout modes, then the `note` command for the piano game.
+7. **3D globes and volume effects (23 Dec).** Localized rotating 3D planet globes (Sun, Moon, Earth, Mars, Jupiter, Saturn), orbiting spheres and volume effects (`blocks`, `lava_lamp`, `hourglass`, `tornado`, `bouncing_balls`, `helix`, `shockwaves`, `tilt_plane`), bringing the engine to 32 built-in effects.
 
 ```mermaid
 flowchart LR
