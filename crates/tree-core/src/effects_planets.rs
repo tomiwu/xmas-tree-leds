@@ -144,7 +144,8 @@ pub fn moon(pos: Vec3, t: f32, params: &Params) -> Rgb {
         let maria = step(noise3(params.seed, p * 2.4), 0.52, 0.20);
         let ground = blend(Rgb::new(240, 245, 255), Rgb::new(90, 100, 118), maria);
         let face = dim(ground, craters(p));
-        let light = turn(Vec3::new(0.0, 1.0, 0.0), phase(t, params, SPIN));
+        let sweep = 0.28 * sin_turns(phase(t, params, SPIN));
+        let light = turn(Vec3::new(0.0, 1.0, 0.0), sweep);
         shade(face, n, light)
     })
 }
@@ -179,15 +180,15 @@ pub fn jupiter(pos: Vec3, t: f32, params: &Params) -> Rgb {
     draw_globe(pos, params, globe_radius(params), |n| {
         let p = spin_point(n, t, params, SPIN);
         let ripple = (noise3(params.seed, p * 3.0) - 0.5) * 0.16;
-        let band = 0.5 + 0.5 * sin_turns((n.z + ripple) * 3.2);
-        let stripe = blend(Rgb::new(150, 62, 22), Rgb::new(255, 220, 155), band);
+        let band = 0.5 + 0.5 * sin_turns((n.z + ripple) * 1.5);
+        let stripe = blend(Rgb::new(155, 58, 18), Rgb::new(255, 225, 160), band);
         let mid = blend(
             stripe,
-            Rgb::new(235, 128, 38),
-            glow((n.z - 0.08).abs(), 0.25),
+            Rgb::new(240, 130, 35),
+            glow((n.z - 0.10).abs(), 0.28),
         );
-        let spot = glow((p - unit(Vec3::new(0.0, 0.96, -0.28))).length(), 0.34);
-        shade(blend(mid, Rgb::new(255, 42, 18), spot), n, LIGHT)
+        let spot = glow((p - unit(Vec3::new(0.0, 0.96, -0.25))).length(), 0.44);
+        shade(blend(mid, Rgb::new(255, 28, 10), spot), n, LIGHT)
     })
 }
 
@@ -197,9 +198,9 @@ fn saturn_ring(u: f32, w: f32, spin: f32) -> (f32, f32) {
     // Intersect the view ray `(u, y, w)` with the ring plane `dot(p, RING_NORMAL) = 0`.
     let depth = -(u * RING_NORMAL.x + w * RING_NORMAL.z) / RING_NORMAL.y;
     let r = libm::sqrtf(u * u + depth * depth + w * w);
-    let inner = step(r, 1.24, 0.14);
-    let outer = 1.0 - step(r, 1.92, 0.16);
-    let gap = 1.0 - 0.45 * glow((r - 1.60).abs(), 0.09);
+    let inner = step(r, 1.32, 0.12);
+    let outer = 1.0 - step(r, 2.02, 0.14);
+    let gap = 1.0 - 0.55 * glow((r - 1.68).abs(), 0.08);
     let angle = libm::atan2f(depth, u) / core::f32::consts::TAU;
     let sparkle = 0.72 + 0.28 * sin_turns(angle * 2.0 - spin * 2.0);
     ((inner * outer * gap * sparkle).clamp(0.0, 1.0), depth)
@@ -209,8 +210,8 @@ fn saturn_ring(u: f32, w: f32, spin: f32) -> (f32, f32) {
 fn saturn_body(n: Vec3, t: f32, params: &Params) -> Rgb {
     let p = spin_point(n, t, params, SPIN);
     let ripple = (noise3(params.seed, p * 2.5) - 0.5) * 0.10;
-    let band = 0.5 + 0.5 * sin_turns((n.z + ripple) * 2.6);
-    let base = blend(Rgb::new(185, 140, 70), Rgb::new(255, 228, 158), band);
+    let band = 0.5 + 0.5 * sin_turns((n.z + ripple) * 1.4);
+    let base = blend(Rgb::new(195, 108, 22), Rgb::new(255, 195, 78), band);
     shade(base, n, LIGHT)
 }
 
@@ -224,7 +225,7 @@ pub fn saturn(pos: Vec3, t: f32, params: &Params) -> Rgb {
     let u = v.x / radius;
     let w = (v.z - GLOBE_Z_MM) / radius;
     let (ring_w, ring_depth) = saturn_ring(u, w, phase(t, params, SPIN));
-    let ring_col = Rgb::new(255, 238, 195);
+    let ring_col = Rgb::new(210, 240, 255);
     let Some(hit) = hit_globe(v, radius) else {
         return blend(params.color_b, ring_col, ring_w);
     };
@@ -297,8 +298,8 @@ mod tests {
     fn moon_phases_sweep_and_crater_rims_brighten() {
         let p = front(0);
         let at_0 = light(&colours(moon, 0.0, &p));
-        let at_half = light(&colours(moon, 5.0, &p));
-        assert!(at_0 > at_half * 2);
+        let at_crescent = light(&colours(moon, 2.5, &p));
+        assert!(at_0 > at_crescent && at_crescent > 500);
         let (centre, radius) = CRATERS[0];
         let rim = unit(centre + Vec3::new(radius * 0.90, 0.0, 0.0));
         let flat = unit(Vec3::new(-0.30, 0.95, 0.05));

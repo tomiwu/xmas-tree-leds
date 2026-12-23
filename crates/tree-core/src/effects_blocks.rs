@@ -75,7 +75,7 @@ fn stacked_color(v: Vec3, done: usize, params: &Params) -> Rgb {
     let sector = sector_of(v);
     let index = layer * SECTORS + sector;
     if index >= done {
-        return Rgb::BLACK;
+        return params.color_b;
     }
     let within = fract(v.z / LAYER_H);
     let seam = 0.72 + 0.28 * glow((within - 0.5).abs(), 0.48);
@@ -91,15 +91,15 @@ fn falling_color(v: Vec3, done: usize, drop_t: f32, params: &Params) -> Rgb {
     let fall = drop_t * drop_t;
     let bottom = TREE_H - (TREE_H - target_z) * fall;
     let center = bottom + LAYER_H * 0.5;
-    let w = glow((v.z - center).abs(), LAYER_H * 0.65);
-    let bright = blend(block_color(done, params), Rgb::WHITE, 0.35);
+    let w = glow((v.z - center).abs(), LAYER_H * 0.85);
+    let bright = blend(block_color(done, params), Rgb::WHITE, 0.45);
     dim(bright, w)
 }
 
 /// Falling glowing blocks that build the tree from the bottom up, flash and reset.
 pub fn blocks(pos: Vec3, t: f32, params: &Params) -> Rgb {
     let v = view(pos, params);
-    let u = fract(phase(t, params, BLOCKS_RATE));
+    let u = fract(phase(t, params, BLOCKS_RATE) + 0.18);
     if u < BUILD_END {
         let step = (u / BUILD_END) * TOTAL_BLOCKS as f32;
         let done = (step as usize).min(TOTAL_BLOCKS);
@@ -113,7 +113,7 @@ pub fn blocks(pos: Vec3, t: f32, params: &Params) -> Rgb {
         let pulse = 0.5 + 0.5 * sin_turns(tail * 4.0);
         return blend(full, Rgb::WHITE, 0.45 * pulse);
     }
-    dim(full, 1.0 - smooth((tail - 0.65) / 0.35))
+    blend(full, params.color_b, smooth((tail - 0.65) / 0.35))
 }
 
 /// Return the sand colour of `hourglass`.
@@ -170,7 +170,11 @@ pub fn hourglass(pos: Vec3, t: f32, params: &Params) -> Rgb {
     if tail < 0.60 {
         return blend(base, Rgb::WHITE, 0.35 * sin_turns(tail * 2.5).max(0.0));
     }
-    blend(base, params.color_b, smooth((tail - 0.60) / 0.40))
+    let start = add(
+        blend(params.color_b, sand, hourglass_level(v, 0.0, t, params)),
+        waist,
+    );
+    blend(base, start, smooth((tail - 0.60) / 0.40))
 }
 
 #[cfg(test)]
@@ -194,8 +198,8 @@ mod tests {
     fn blocks_builds_from_bottom_to_top_and_flashes() {
         let p = front(0);
         // Early in build: low light, later: much higher light.
-        let early = light(&colours(blocks, 1.0, &p));
-        let late = light(&colours(blocks, 18.0, &p));
+        let early = light(&colours(blocks, 21.0, &p));
+        let late = light(&colours(blocks, 15.0, &p));
         assert!(late > early * 3);
         // Custom colours work too.
         let custom = Params {
@@ -204,9 +208,9 @@ mod tests {
             ..p
         };
         assert!(light(&colours(blocks, 15.0, &custom)) > 1000);
-        // Flash and fade phases near the end of the 25 s cycle.
-        let flash = light(&colours(blocks, 22.5, &p));
-        let fade = light(&colours(blocks, 24.9, &p));
+        // Flash and fade phases near the end of the 25 s cycle (shifted by 4.5 s).
+        let flash = light(&colours(blocks, 18.0, &p));
+        let fade = light(&colours(blocks, 20.4, &p));
         assert!(flash > fade);
     }
 

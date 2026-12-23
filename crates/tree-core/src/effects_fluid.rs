@@ -21,11 +21,11 @@ const BASE_R: f32 = 680.0;
 
 /// One metaball of `lava_lamp`: vertical rate, horizontal rate, phase, radius (mm).
 const BLOBS: [(f32, f32, f32, f32); 5] = [
-    (0.16, 0.12, 0.00, 400.0),
-    (0.20, 0.16, 0.21, 360.0),
-    (0.24, 0.20, 0.47, 340.0),
-    (0.12, 0.24, 0.68, 380.0),
-    (0.28, 0.16, 0.85, 320.0),
+    (0.16, 0.12, 0.00, 240.0),
+    (0.20, 0.16, 0.21, 220.0),
+    (0.24, 0.20, 0.47, 210.0),
+    (0.12, 0.24, 0.68, 235.0),
+    (0.28, 0.16, 0.85, 200.0),
 ];
 
 /// One ball of `bouncing_balls`: bounce rate, horizontal rate, phase, colour.
@@ -55,8 +55,8 @@ fn blob_pos(i: usize, t: f32, params: &Params) -> Vec3 {
     let s = unit_hash(mix32(params.seed, i as u32));
     let pz = phase(t, params, vz) + off + s;
     let ph = phase(t, params, vh) + off * 1.7 + s * 0.5;
-    let z = 1400.0 + 1050.0 * sin_turns(pz);
-    let r = cone_radius(z) * 0.55;
+    let z = 1280.0 + 980.0 * sin_turns(pz);
+    let r = cone_radius(z) * 0.78;
     Vec3::new(r * cos_turns(ph), r * sin_turns(ph), z)
 }
 
@@ -89,8 +89,8 @@ pub fn lava_lamp(pos: Vec3, t: f32, params: &Params) -> Rgb {
             blend(params.color_a, Rgb::WHITE, 0.55),
         )
     };
-    let blob = smooth(((field - 0.58) / 0.55).clamp(0.0, 1.0));
-    let core = smooth(((field - 1.15) / 0.70).clamp(0.0, 1.0));
+    let blob = smooth(((field - 0.76) / 0.45).clamp(0.0, 1.0));
+    let core = smooth(((field - 1.35) / 0.65).clamp(0.0, 1.0));
     blend(blend(bg, mid, blob), hot, core)
 }
 
@@ -115,8 +115,8 @@ pub fn tornado(pos: Vec3, t: f32, params: &Params) -> Rgb {
     let pitch = 720.0 * size(params).clamp(0.4, 2.5);
     let spin = phase(t, params, 1.60);
     let angle = libm::atan2f(v.y, v.x) / TAU;
-    let twist = fract(angle * 2.0 - v.z / pitch - spin * 2.0);
-    let arm = glow((twist - 0.5).abs(), 0.34);
+    let twist = fract(angle * 2.0 + v.z / pitch - spin * 2.0);
+    let arm = glow((twist - 0.5).abs(), 0.24);
     let top_cloud = 0.35 * smooth(((v.z - 2200.0) / 800.0).clamp(0.0, 1.0));
     let funnel =
         (arm * (0.55 + 0.45 * (1.0 - (v.z / TREE_H).clamp(0.0, 1.0))) + top_cloud).min(1.0);
@@ -168,11 +168,12 @@ fn shade_ball(v: Vec3, bx: f32, bz: f32, radius: f32, color: Rgb) -> Rgb {
 fn ball_trail(v: Vec3, i: usize, t: f32, params: &Params, radius: f32) -> Rgb {
     let color = BALLS[i].3;
     let mut out = Rgb::BLACK;
-    for step in 1..=3 {
-        let dt = step as f32 * 0.08;
+    for step in 1..=2 {
+        let dt = step as f32 * 0.09;
         let (tx, tz) = ball_center(i, t - dt, params, radius);
-        let d = libm::hypotf(v.x - tx, v.z - tz);
-        let w = glow(d, radius * (0.95 - step as f32 * 0.18)) * (0.45 / step as f32);
+        let (dx, dz) = (v.x - tx, v.z - tz);
+        let d = libm::sqrtf(dx * dx + dz * dz);
+        let w = glow(d, radius * (0.92 - step as f32 * 0.22)) * (0.45 / step as f32);
         out = add(out, dim(color, w));
     }
     out
@@ -181,7 +182,7 @@ fn ball_trail(v: Vec3, i: usize, t: f32, params: &Params, radius: f32) -> Rgb {
 /// Bouncing 3D balls: three shaded spheres bounce inside the cone with fading trails.
 pub fn bouncing_balls(pos: Vec3, t: f32, params: &Params) -> Rgb {
     let v = view(pos, params);
-    let radius = 215.0 * size(params).clamp(0.5, 1.8);
+    let radius = 245.0 * size(params).clamp(0.5, 1.8);
     let mut sum = params.color_b;
     for (i, &(_, _, _, color)) in BALLS.iter().enumerate() {
         let (bx, bz) = ball_center(i, t, params, radius);

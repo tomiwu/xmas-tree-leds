@@ -59,7 +59,7 @@ The effect `orbits` shows a glowing Sun in the lower middle of the tree. Earth, 
 | `helix` | The speed of the turn | The height of one turn (1.3 times `scale`) | The first strand | The second strand |
 | `shockwaves` | The pace of the waves | The last radius of a wave (1.7 times `scale`) | Not used | The sky |
 | `tilt_plane` | The speed of the plane | The length of the gradient (1.5 times `scale`) | The first gradient colour | The second gradient colour |
-| `blocks` | The fall speed | Not used | Not used | The background |
+| `blocks` | The fall speed | Not used | The block tint | The background |
 | `lava_lamp` | The drift speed | The radius of the blobs | The blob colour | The background |
 | `hourglass` | The pour speed | Not used | The sand colour | The background |
 | `tornado` | The spin and rise speed | The pitch of the funnel | The funnel colour | The background |
@@ -73,7 +73,7 @@ The effect `orbits` shows a glowing Sun in the lower middle of the tree. Earth, 
 
 ```sh
 curl -X POST --data 'speed 60' http://<tree>/api/cmd
-curl -X POST --data 'scale 1200' http://<tree>/api/cmd
+curl -X POST --data 'scale 1000' http://<tree>/api/cmd
 curl -X POST --data 'color a ff4000' http://<tree>/api/cmd
 curl -X POST --data 'color b 001020' http://<tree>/api/cmd
 curl -X POST --data 'textfront 90' http://<tree>/api/cmd
