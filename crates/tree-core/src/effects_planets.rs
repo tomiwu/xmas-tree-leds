@@ -105,17 +105,17 @@ fn shade(color: Rgb, normal: Vec3, light: Vec3) -> Rgb {
 }
 
 /// Render a localized globe with a surface shader `paint`, surrounded by `color_b`.
-fn draw_globe(pos: Vec3, params: &Params, radius: f32, paint: impl FnOnce(Vec3) -> Rgb) -> Rgb {
+fn draw_globe(pos: Vec3, t: f32, params: &Params, paint: fn(Vec3, f32, &Params) -> Rgb) -> Rgb {
     let v = view(pos, params);
-    let Some(hit) = hit_globe(v, radius) else {
+    let Some(hit) = hit_globe(v, globe_radius(params)) else {
         return params.color_b;
     };
-    blend(params.color_b, paint(hit.normal), hit.edge)
+    blend(params.color_b, paint(hit.normal, t, params), hit.edge)
 }
 
 /// The Sun: bright golden-orange glowing globe with granulation and warm flares.
 pub fn sun(pos: Vec3, t: f32, params: &Params) -> Rgb {
-    draw_globe(pos, params, globe_radius(params), |n| {
+    draw_globe(pos, t, params, |n, t, params| {
         let p = spin_point(n, t, params, SPIN);
         let grain = noise3(params.seed, p * 3.4);
         let flare = step(noise3(params.seed.wrapping_add(11), p * 5.2), 0.72, 0.14);
@@ -139,7 +139,7 @@ fn craters(point: Vec3) -> f32 {
 
 /// The Moon: silver-grey globe with dark maria, bright rims and sweeping phases.
 pub fn moon(pos: Vec3, t: f32, params: &Params) -> Rgb {
-    draw_globe(pos, params, globe_radius(params), |n| {
+    draw_globe(pos, t, params, |n, t, params| {
         let p = spin_point(n, t, params, SPIN * 0.5);
         let maria = step(noise3(params.seed, p * 2.4), 0.52, 0.20);
         let ground = blend(Rgb::new(240, 245, 255), Rgb::new(90, 100, 118), maria);
@@ -152,7 +152,7 @@ pub fn moon(pos: Vec3, t: f32, params: &Params) -> Rgb {
 
 /// Earth: bold deep-blue ocean, green continents, white polar caps and 3D shading.
 pub fn earth(pos: Vec3, t: f32, params: &Params) -> Rgb {
-    draw_globe(pos, params, globe_radius(params), |n| {
+    draw_globe(pos, t, params, |n, t, params| {
         let p = spin_point(n, t, params, SPIN);
         let height = noise3(params.seed, p * 2.3);
         let land = step(height, 0.50, 0.10);
@@ -166,7 +166,7 @@ pub fn earth(pos: Vec3, t: f32, params: &Params) -> Rgb {
 
 /// Mars: bold rust-red globe with darker basalt patches, polar cap and 3D shading.
 pub fn mars(pos: Vec3, t: f32, params: &Params) -> Rgb {
-    draw_globe(pos, params, globe_radius(params), |n| {
+    draw_globe(pos, t, params, |n, t, params| {
         let p = spin_point(n, t, params, SPIN);
         let dark = step(noise3(params.seed, p * 2.6), 0.54, 0.18);
         let ice = step(libm::fabsf(n.z), 0.80, 0.10);
@@ -177,7 +177,7 @@ pub fn mars(pos: Vec3, t: f32, params: &Params) -> Rgb {
 
 /// Jupiter: bold alternating cream/orange/brown bands and rotating Great Red Spot.
 pub fn jupiter(pos: Vec3, t: f32, params: &Params) -> Rgb {
-    draw_globe(pos, params, globe_radius(params), |n| {
+    draw_globe(pos, t, params, |n, t, params| {
         let p = spin_point(n, t, params, SPIN);
         let ripple = (noise3(params.seed, p * 3.0) - 0.5) * 0.16;
         let band = 0.5 + 0.5 * sin_turns((n.z + ripple) * 1.5);

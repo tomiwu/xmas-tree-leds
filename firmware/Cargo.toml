@@ -29,7 +29,8 @@ remote_component = { name = "espressif/mdns", version = "1.15.1" }
 remote_component = { name = "espressif/esp_websocket_client", version = "1.8.0" }
 
 [profile.release]
-opt-level = "s"
+opt-level = "z"
+lto = "thin"
 
 [profile.dev]
 debug = true
