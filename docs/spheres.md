@@ -1,4 +1,4 @@
-# Planet globes and 3D effects
+# Planet globes, 3D effects and the light show
 
 These effects use the 3D position of each pixel. The code is in `tree-core`. Each effect is a pure function.
 
@@ -83,3 +83,30 @@ curl -X POST --data 'seed 7' http://<tree>/api/cmd
 ## Speed of the code
 
 The effects use a fast sine in `f32`, because the ESP32 has no `f64` hardware. The noise uses integer hashes and no table.
+
+## Light show `tree_show`
+
+The effect `tree_show` plays the megatree light show of the reference video (2:12 to 3:00). The show moves all the time. Spiral bands turn around the tree, and the speed of the rotation changes. Four times in each loop, the rotation slows down and goes back for a short time. Colour fills wipe down from the top and up from the base. The brightness pulses on each beat of the music. At the default speed, the beat pulse is about 154 beats each minute, near the tempo of the video. The loop has 12 scenes and takes 48 s. Then the loop starts again.
+
+| Loop time | Scene |
+|-----------|-------|
+| 0 to 8 s | Green rises from the base. Then thick spiral bands in green, orange and red turn around the tree. The bands rise to the right. At the end, the bands go up to the top and leave a green top. |
+| 8 to 12 s | A cyan fill wipes down from the top. |
+| 12 to 16 s | The fill changes to indigo and goes on down. Then it goes up to the top, and the tree becomes dark. |
+| 16 to 20 s | Thick spiral bands in green and red grow from the top and turn. |
+| 20 to 24 s | Thick spiral bands in green and deep blue turn. |
+| 24 to 26 s | Thick spiral bands in red and deep blue turn. |
+| 26 to 29 s | Thick spiral bands in orange and deep blue turn. |
+| 29 to 32 s | A deep blue fill wipes down from the top. Then it goes up again. |
+| 32 to 39 s | One thin white spiral that falls to the right, and one thin blue spiral that winds the other way. The tree is dark around them. The white pixels shimmer. The spirals turn and fade out at the end. |
+| 39 to 41 s | Blackout. All pixels are off. |
+| 41 to 44 s | Very thick spiral bands in green and red rise from the base and turn. |
+| 44 to 48 s | A bright blue fill wipes down from the top. Then it goes dark before the loop starts again. |
+
+- **`speed`**: The speed scales the playback. The time wrap of 100 s holds 2 loops at the default speed 70. Thus one loop takes 50 s, near the 48 s of the video. `speed 0` stops the show at the start of the first scene. At the slow positions 1 to 62, the time wrap holds 1 loop, thus one loop takes 100 s.
+- **`seed`**: The seed changes the shimmer of the white spiral.
+- **`scale`**, **`color a`** and **`color b`**: The effect does not use them. The show has its own colours.
+
+```sh
+curl -X POST --data 'effect tree_show' http://<tree>/api/cmd
+```

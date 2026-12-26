@@ -24,6 +24,7 @@ mod effects_fluid;
 mod effects_more;
 mod effects_orbits;
 mod effects_planets;
+mod effects_show;
 mod effects_space;
 mod effects_text;
 mod effects_volume;
