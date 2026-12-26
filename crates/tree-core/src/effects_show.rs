@@ -49,12 +49,14 @@ const CYAN: Rgb = Rgb::new(0, 220, 200);
 const INDIGO: Rgb = Rgb::new(60, 0, 220);
 const DEEP_BLUE: Rgb = Rgb::new(0, 20, 255);
 const BRIGHT_BLUE: Rgb = Rgb::new(0, 70, 255);
-const DIM_BLUE: Rgb = Rgb::new(0, 0, 45);
+const BLUE_LINE: Rgb = Rgb::new(0, 40, 255);
 
 /// Return the time in the loop, from 0 to 48 s. The loop count in one time
 /// wrap is a whole number, thus the wrap gives no jump.
 fn loop_time(t: f32, params: &Params) -> f32 {
     let loops = libm::roundf(params.speed * LOOP_RATE * WRAP_SECONDS);
+    let slow = params.speed > 0.0 && loops < 1.0;
+    let loops = if slow { 1.0 } else { loops };
     fract(t / WRAP_SECONDS * loops) * LOOP_S
 }
 
@@ -67,11 +69,22 @@ fn scene_at(s: f32) -> usize {
     index
 }
 
+/// The wind of the colour stripes. On the front, they rise to the right.
+const STRIPE_WIND: f32 = -1.0;
+
+/// The wind of the white spiral. On the front, it falls to the right.
+const WHITE_WIND: f32 = 1.0;
+
 /// Return the spiral coordinate of `pos` at loop time `s`, in periods.
-/// The coordinate grows with the angle and with the height.
-fn spiral_coord(pos: Vec3, s: f32, turns: f32) -> f32 {
+/// `wind` is 1 or -1 and sets the handedness of the spiral.
+fn spiral_coord(pos: Vec3, s: f32, turns: f32, wind: f32) -> f32 {
     let angle = libm::atan2f(pos.y, pos.x) / TAU;
-    angle + pos.z / TREE_H * turns - s * SPIN
+    angle + wind * pos.z / TREE_H * turns - s * SPIN
+}
+
+/// Return the distance to the centre of the nearest spiral line, in periods.
+fn line_distance(coord: f32) -> f32 {
+    (fract(coord) - 0.5).abs()
 }
 
 /// Return the colour of stripe `k` of `n` stripes.
@@ -101,7 +114,7 @@ fn stripes(pos: Vec3, s: f32, scene: usize) -> Rgb {
     } else {
         (2, TURNS)
     };
-    let u = fract(spiral_coord(pos, s, turns)) * n as f32;
+    let u = fract(spiral_coord(pos, s, turns, STRIPE_WIND)) * n as f32;
     stripe_color(u as usize, scene)
 }
 
@@ -118,13 +131,18 @@ fn position_key(pos: Vec3) -> u32 {
     mix32(x, pos.z as i32 as u32)
 }
 
-/// Return the thin white spiral with shimmer on the dim blue background.
+/// Return the thin white spiral with shimmer. A thin blue spiral winds the
+/// other way around the dark tree. Where the two spirals cross, white wins.
 fn white_spiral(pos: Vec3, s: f32, params: &Params) -> Rgb {
-    let d = (fract(spiral_coord(pos, s, TURNS)) - 0.5).abs();
-    if d > WHITE_WIDTH * 0.5 {
-        return DIM_BLUE;
+    let white = line_distance(spiral_coord(pos, s, TURNS, WHITE_WIND));
+    if white <= WHITE_WIDTH * 0.5 {
+        return dim(Rgb::WHITE, shimmer(pos, s, params));
     }
-    dim(Rgb::WHITE, shimmer(pos, s, params))
+    let blue = line_distance(spiral_coord(pos, s, TURNS, STRIPE_WIND));
+    if blue <= WHITE_WIDTH * 0.5 {
+        return BLUE_LINE;
+    }
+    Rgb::BLACK
 }
 
 /// Return the solid colour of a solid scene.
@@ -237,22 +255,59 @@ mod tests {
     }
 
     #[test]
-    fn white_spiral_has_white_and_dim_blue_and_shimmers() {
-        let mut lit = 0;
-        let mut blue = 0;
+    fn white_spiral_crosses_a_blue_spiral_and_shimmers() {
+        let (mut white, mut blue, mut dark) = (0, 0, 0);
         let mut changed = false;
-        for i in 0..80 {
-            let pos = Vec3::new(450.0, -250.0, i as f32 * 37.0);
-            let c = show(pos, 35.0);
-            if c == DIM_BLUE {
-                blue += 1;
-            } else {
-                lit += 1;
-                changed |= show(pos, 35.2) != c;
+        for i in 0..120 {
+            let z = i as f32 * 25.0;
+            for j in 0..12 {
+                let ang = j as f32 / 12.0 * core::f32::consts::TAU;
+                let pos = Vec3::new(500.0 * libm::cosf(ang), 500.0 * libm::sinf(ang), z);
+                let c = show(pos, 35.0);
+                if c == Rgb::BLACK {
+                    dark += 1;
+                } else if c == BLUE_LINE {
+                    blue += 1;
+                } else {
+                    white += 1;
+                    changed |= show(pos, 35.2) != c;
+                }
             }
         }
-        assert!(lit > 0 && blue > lit);
+        assert!(white > 0 && blue > 0 && dark > white + blue);
         assert!(changed);
+    }
+
+    #[test]
+    fn colour_stripes_rise_to_the_right_and_white_falls_to_the_right() {
+        // On the front (-y), the viewer right is +x. The angle atan2(y, x)
+        // grows to the viewer right.
+        let p = Vec3::new(0.0, -500.0, 500.0);
+        let q = Vec3::new(0.0, -500.0, 900.0);
+        let stripe =
+            spiral_coord(q, 18.0, TURNS, STRIPE_WIND) - spiral_coord(p, 18.0, TURNS, STRIPE_WIND);
+        let white =
+            spiral_coord(q, 35.0, TURNS, WHITE_WIND) - spiral_coord(p, 35.0, TURNS, WHITE_WIND);
+        assert!(stripe < 0.0 && white > 0.0);
+        // A point to the viewer right of the front has a larger angle.
+        let right = Vec3::new(200.0, -500.0, 500.0);
+        assert!(
+            spiral_coord(right, 18.0, TURNS, STRIPE_WIND)
+                > spiral_coord(p, 18.0, TURNS, STRIPE_WIND)
+        );
+        // The spirals turn: the coordinate changes with the loop time.
+        assert!(
+            spiral_coord(p, 19.0, TURNS, STRIPE_WIND) < spiral_coord(p, 18.0, TURNS, STRIPE_WIND)
+        );
+    }
+
+    #[test]
+    fn slow_speeds_still_move_the_show() {
+        let p = Params {
+            speed: 0.01,
+            ..Params::default()
+        };
+        assert!(loop_time(50.0, &p) > 1.0);
     }
 
     #[test]
