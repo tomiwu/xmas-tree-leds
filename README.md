@@ -25,7 +25,7 @@ xmas-tree-leds is a standalone controller for a Christmas tree with about 500 ad
 ## Key features
 
 - **3D effects on measured positions.** A computed spiral is the default. After mapping, the effects use the measured positions from flash.
-- **32 built-in effects, including 3D planet globes and volume effects.** Localized rotating 3D globes show the Sun, the Moon, Earth, Mars, Jupiter and Saturn on the front of the tree. Extra 3D effects include orbiting spheres, falling blocks, a lava lamp, an hourglass, a tornado, bouncing balls, a double helix, shockwaves and a tilting plane. See [docs/spheres.md](docs/spheres.md).
+- **33 built-in effects, including 3D planet globes, volume effects and a light show.** Localized rotating 3D globes show the Sun, the Moon, Earth, Mars, Jupiter and Saturn on the front of the tree. Extra 3D effects include orbiting spheres, falling blocks, a lava lamp, an hourglass, a tornado, bouncing balls, a double helix, shockwaves and a tilting plane. The `tree_show` effect plays a looping light show with 12 scenes, spiral bands, colour wipes and beat pulses. See [docs/spheres.md](docs/spheres.md).
 - **Camera mapping.** The tree lights its pixels one at a time while you record a video with a phone. The mapping code finds each pixel and computes its 3D position.
 - **Phone control page.** Plain HTML, CSS and JavaScript, served by the ESP32. It works with no internet. The tree makes its own Wi-Fi hotspot `Choinka` or joins your Wi-Fi.
 - **3D preview in the browser.** A WASM build of the same effects draws the tree on a canvas. Drag to turn it.
@@ -68,6 +68,7 @@ The project started on 3 December 2026. Each change was one GitHub issue, built 
 5. **Remote effects (8 to 9 Dec).** A signed command envelope, an outbound WebSocket client to a relay, and a small program language with a stack VM, fuel and a stack limit.
 6. **Text and music (10 to 17 Dec).** Text and pictogram effects with layout modes, then the `note` command for the piano game.
 7. **3D globes and volume effects (23 Dec).** Localized rotating 3D planet globes (Sun, Moon, Earth, Mars, Jupiter, Saturn), orbiting spheres and volume effects (`blocks`, `lava_lamp`, `hourglass`, `tornado`, `bouncing_balls`, `helix`, `shockwaves`, `tilt_plane`), bringing the engine to 32 built-in effects.
+8. **Looping light show (26 Dec).** The `tree_show` effect plays 12 scenes in a loop of 50 s at the default speed. It has spiral bands, colour wipes and brightness pulses on each beat. The engine now has 33 built-in effects.
 
 ```mermaid
 flowchart LR
@@ -95,7 +96,7 @@ flowchart LR
 | [docs/api.md](docs/api.md) | HTTP API |
 | [docs/program.md](docs/program.md) | Program language reference |
 | [docs/text.md](docs/text.md) | Text effects |
-| [docs/spheres.md](docs/spheres.md) | Planet, sphere and volume effects |
+| [docs/spheres.md](docs/spheres.md) | Planet globes, 3D effects and the light show |
 | [docs/note.md](docs/note.md) | Note command for the piano game |
 | [docs/remote.md](docs/remote.md) | Remote control through the relay |
 | [docs/adr/](docs/adr/) | Architecture decisions |
