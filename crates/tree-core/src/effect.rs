@@ -13,6 +13,7 @@ pub use crate::effects_fluid::{bouncing_balls, lava_lamp, tornado};
 pub use crate::effects_more::{aurora, candy, fire, snow, sweep, twinkle};
 pub use crate::effects_orbits::orbits;
 pub use crate::effects_planets::{earth, jupiter, mars, moon, planets, saturn, sun};
+pub use crate::effects_show::tree_show;
 pub use crate::effects_text::{emoji_all, text, text_rainbow};
 pub use crate::effects_volume::{helix, shockwaves, tilt_plane};
 use crate::frame::{Frame, PixelPos};
@@ -72,7 +73,7 @@ pub struct Effect {
 }
 
 /// All effects. The command language uses the names.
-pub static EFFECTS: [Effect; 32] = [
+pub static EFFECTS: [Effect; 33] = [
     Effect {
         name: "solid",
         func: solid,
@@ -184,6 +185,10 @@ pub static EFFECTS: [Effect; 32] = [
     Effect {
         name: "bouncing_balls",
         func: bouncing_balls,
+    },
+    Effect {
+        name: "tree_show",
+        func: tree_show,
     },
     Effect {
         name: "fireworks",
@@ -368,7 +373,7 @@ pub(crate) mod tests {
 
     #[test]
     fn table_has_the_unique_names() {
-        let names: [&str; 32] = core::array::from_fn(|i| EFFECTS[i].name);
+        let names: [&str; 33] = core::array::from_fn(|i| EFFECTS[i].name);
         assert_eq!(
             names,
             [
@@ -400,6 +405,7 @@ pub(crate) mod tests {
                 "hourglass",
                 "tornado",
                 "bouncing_balls",
+                "tree_show",
                 "fireworks",
                 "text",
                 "text_rainbow",
