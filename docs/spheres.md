@@ -117,8 +117,8 @@ The effect `kmb` is a loop for the pastoral visit (Kolęda). It writes "K+M+B 20
 
 | Loop time | What the tree shows |
 |-----------|---------------------|
-| 0 to 8.6 s | The tree writes "K+M+B 2027", one big letter at a time, like with a pen. Each letter is 1000 mm high, as in the effect `text`. |
-| 8.6 to 13 s | The full text "K+M+B 2027" travels across the front, from the right to the left. The letters are 850 mm high. The full text is too wide for the front, thus it cannot stand still and stay readable. Then the text fades out. |
+| 0 to 6.7 s | The tree writes "K+M+B 2027", one big letter at a time, like with a pen. Each letter is 1000 mm high, as in the effect `text`. |
+| 6.7 to 13 s | The full text "K+M+B 2027" travels across the front, from the right to the left. The letters are 850 mm high. The full text is too wide for the front, thus it cannot stand still and stay readable. Then the text fades out. |
 | 13 to 23 s | A bright golden star with a soft tail climbs in a spiral from the base to the top. The spiral has 3 turns. The star starts and ends at the front, thus the front sees the star on each turn. The tail sparkles. |
 | 23 to 25 s | The star stops at the top and glows. |
 | 25 to 29 s | Six rockets (gold, white, red and green) fly up from the base. Their paths come together at the star. |
@@ -127,7 +127,7 @@ The effect `kmb` is a loop for the pastoral visit (Kolęda). It writes "K+M+B 20
 
 The back of the tree is very dim (1.5 %) while the text shows.
 
-- **`speed`**: The speed scales the playback. The time wrap of 100 s holds 3 loops at the default speed 70. Thus one loop takes 33.3 s. `speed 0` stops the loop and holds the first letter `K`, fully written. At the slow positions 1 to 33, the time wrap holds 1 loop, thus one loop takes 100 s.
+- **`speed`**: The speed scales the playback. The time wrap of 100 s holds 3 loops at the default speed 70. Thus one loop takes 33.3 s. `speed 0` stops the loop and holds the first letter `K`, fully written. At the slow positions 1 to 55, the time wrap holds 1 loop, thus one loop takes 100 s.
 - **`scale`**, **`seed`**, **`color a`** and **`color b`**: The effect does not use them. The loop has its own sizes and colours.
 - The font of the text effects now has the sign `+`.
 

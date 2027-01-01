@@ -26,7 +26,7 @@ const LOOP_RATE: f32 = 0.12;
 /// The end of the chalk text, in seconds of the loop.
 const TEXT_END: f32 = 13.0;
 /// The time of one big letter, in seconds.
-const LETTER_S: f32 = 0.93;
+const LETTER_S: f32 = 0.72;
 /// The time of the fade of the text, in seconds.
 const TEXT_FADE_S: f32 = 0.8;
 
@@ -47,11 +47,11 @@ const BIG_H: f32 = 1000.0;
 /// The height of the centre of a big letter, in millimetres.
 const BIG_Z: f32 = 1100.0;
 /// The time when the full text shows, in seconds of the loop.
-const ALL_AT: f32 = 8.6;
+const ALL_AT: f32 = 6.7;
 /// The height of a letter of the full text, in millimetres.
 const SCROLL_H: f32 = 850.0;
 /// The distance between two letters of the full text, in millimetres.
-const SCROLL_CELL: f32 = 850.0;
+const SCROLL_CELL: f32 = 800.0;
 /// The place of the centre of the full text at the start of the scroll, in millimetres.
 const SCROLL_FROM: f32 = 4400.0;
 /// The place of the centre of the full text at the end of the scroll, in millimetres.
@@ -87,11 +87,10 @@ const ROCKET_COLORS: [Rgb; ROCKETS] = [GOLD, WHITE, RED, GOLD, GREEN, WHITE];
 fn loop_time(t: f32, params: &Params) -> f32 {
     if params.speed <= 0.0 {
         // Speed 0 stops the loop on the first letter, fully written.
-        return LETTER_S;
+        return 1.0;
     }
     let loops = libm::roundf(params.speed * LOOP_RATE * WRAP_SECONDS);
-    let slow = params.speed > 0.0 && loops < 1.0;
-    let loops = if slow { 1.0 } else { loops };
+    let loops = loops.max(1.0);
     fract(t / WRAP_SECONDS * loops) * LOOP_S
 }
 
@@ -121,8 +120,7 @@ fn chalk(pos: Vec3, s: f32) -> Rgb {
     }
     let fade_start = TEXT_END - TEXT_FADE_S;
     let fade = fade_of(s);
-    let mut cover = 0.0f32;
-    if s < ALL_AT {
+    let cover = if s < ALL_AT {
         let i = (((s - 0.2) / LETTER_S) as usize).min(LETTERS.len() - 1);
         let written = if s < 0.2 {
             0.0
@@ -132,22 +130,34 @@ fn chalk(pos: Vec3, s: f32) -> Rgb {
         let unit = BIG_H / CAP_H;
         let x = pos.x / unit + GLYPH_W / 2.0;
         let y = (pos.z - BIG_Z) / unit + CAP_H / 2.0;
-        cover = letter_cover(LETTERS[i], x, y, written, Pen::new(BIG_H));
+        letter_cover(LETTERS[i], x, y, written, Pen::new(BIG_H))
     } else {
-        // The full text is too wide for the front. It travels across the front
-        // from the right to the left, with letters that people can read.
-        let unit = SCROLL_H / CAP_H;
-        let pen = Pen::new(SCROLL_H);
-        let k = ((s - ALL_AT) / (fade_start - ALL_AT)).clamp(0.0, 1.0);
-        let centre = SCROLL_FROM + (SCROLL_TO - SCROLL_FROM) * k;
-        for (i, c) in LETTERS.iter().enumerate() {
-            let place = centre + (i as f32 - 4.0) * SCROLL_CELL;
-            let x = (pos.x - place) / unit + GLYPH_W / 2.0;
-            let y = (pos.z - BIG_Z) / unit + CAP_H / 2.0;
-            cover = cover.max(letter_cover(*c, x, y, 1.0, pen));
-        }
-    }
+        scroll_cover(pos, s, fade_start)
+    };
     dim(CHALK, cover * fade)
+}
+
+/// Return the chalk cover of the full text "K+M+B 2027" at loop time `s`. The
+/// full text is too wide for the front. It travels across the front from the
+/// right to the left, with letters that people can read.
+fn scroll_cover(pos: Vec3, s: f32, fade_start: f32) -> f32 {
+    let unit = SCROLL_H / CAP_H;
+    let pen = Pen::new(SCROLL_H);
+    let k = ((s - ALL_AT) / (fade_start - ALL_AT)).clamp(0.0, 1.0);
+    let centre = SCROLL_FROM + (SCROLL_TO - SCROLL_FROM) * k;
+    let mut cover = 0.0f32;
+    for (i, c) in LETTERS.iter().enumerate() {
+        // The lower line "2027" has a space before it.
+        let gap = if i >= 5 { SCROLL_CELL * 0.5 } else { 0.0 };
+        let place = centre + (i as f32 - 4.25) * SCROLL_CELL + gap;
+        if (pos.x - place).abs() > SCROLL_CELL * 0.5 {
+            continue;
+        }
+        let x = (pos.x - place) / unit + GLYPH_W / 2.0;
+        let y = (pos.z - BIG_Z) / unit + CAP_H / 2.0;
+        cover = cover.max(letter_cover(*c, x, y, 1.0, pen));
+    }
+    cover
 }
 
 /// Return the place of the star at loop time `s`: the angle in turns and the height.
@@ -222,7 +232,7 @@ fn rockets(pos: Vec3, s: f32) -> Rgb {
 }
 
 /// Return the brightness of rocket `i` at a pixel. `k` is the part of the
-/// flight that is done, from 0 to 1.
+/// flight that is done, from 0 to 1 plus the tail length.
 fn rocket(pos: Vec3, k: f32, i: usize) -> f32 {
     let start = (i as f32 - 2.5) / 6.0;
     // Distance along the path: compare the height, and the angle at that height.
@@ -297,7 +307,7 @@ mod tests {
         let p = Params::default();
         assert!((loop_time(5.0, &p) - 5.0).abs() < 0.01);
         assert!((loop_time(5.0 + LOOP_S, &p) - 5.0).abs() < 0.01);
-        assert_eq!(loop_time(30.0, &with_speed(0.0)), LETTER_S);
+        assert_eq!(loop_time(30.0, &with_speed(0.0)), 1.0);
     }
 
     #[test]
@@ -317,8 +327,8 @@ mod tests {
 
     #[test]
     fn the_chalk_is_on_the_front_and_dim_on_the_back() {
-        let front = sum(kmb(FRONT, 7.6, &Params::default()));
-        let back = sum(kmb(BACK, 7.6, &Params::default()));
+        let front = sum(kmb(FRONT, 3.0, &Params::default()));
+        let back = sum(kmb(BACK, 3.0, &Params::default()));
         assert!(front > 100);
         assert!(back < front / 10);
     }
