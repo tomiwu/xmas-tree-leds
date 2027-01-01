@@ -4,7 +4,7 @@
 //! like chalk. Then the star of Bethlehem climbs around the tree in a spiral
 //! and stops at the top. Rockets fly up from the base to the star. The star
 //! flashes and sends a golden shimmer down the tree. Then the light fades and
-//! the loop starts again. One loop takes 33.3 s at the default speed.
+//! the loop starts again. One loop takes 50 s at the default speed.
 
 use core::f32::consts::TAU;
 
@@ -18,26 +18,26 @@ use crate::strokes::{CAP_H, GLYPH_W};
 use crate::vec3::Vec3;
 
 /// The length of one loop, in seconds.
-const LOOP_S: f32 = 100.0 / 3.0;
+const LOOP_S: f32 = 50.0;
 
-/// The loops in each effect cycle. At the default speed 0.25, one loop is 33.3 s.
-const LOOP_RATE: f32 = 0.12;
+/// The loops in each effect cycle. At the default speed 0.25, one loop is 50 s.
+const LOOP_RATE: f32 = 0.08;
 
 /// The end of the chalk text, in seconds of the loop.
-const TEXT_END: f32 = 13.0;
+const TEXT_END: f32 = 29.7;
 /// The time of one big letter, in seconds.
-const LETTER_S: f32 = 0.72;
+const LETTER_S: f32 = 1.4;
 /// The time of the fade of the text, in seconds.
 const TEXT_FADE_S: f32 = 0.8;
 
 /// The end of the climb of the star, in seconds of the loop.
-const CLIMB_END: f32 = 23.0;
+const CLIMB_END: f32 = TEXT_END + 10.0;
 /// The end of the glow of the star at the top, in seconds of the loop.
-const GLOW_END: f32 = 25.0;
+const GLOW_END: f32 = CLIMB_END + 2.0;
 /// The end of the flight of the rockets, in seconds of the loop.
-const ROCKET_END: f32 = 29.0;
+const ROCKET_END: f32 = GLOW_END + 4.0;
 /// The end of the shimmer, in seconds of the loop.
-const SHIMMER_END: f32 = 31.5;
+const SHIMMER_END: f32 = ROCKET_END + 2.5;
 
 /// The height of the star at the top, in millimetres.
 const STAR_TOP_Z: f32 = 2850.0;
@@ -47,7 +47,9 @@ const BIG_H: f32 = 1000.0;
 /// The height of the centre of a big letter, in millimetres.
 const BIG_Z: f32 = 1100.0;
 /// The time when the full text shows, in seconds of the loop.
-const ALL_AT: f32 = 6.7;
+const ALL_AT: f32 = 12.8;
+/// The time when the scroll stops and the last digits "27" show, in seconds.
+const YEAR_AT: f32 = 27.6;
 /// The height of a letter of the full text, in millimetres.
 const SCROLL_H: f32 = 850.0;
 /// The distance between two letters of the full text, in millimetres.
@@ -55,7 +57,7 @@ const SCROLL_CELL: f32 = 800.0;
 /// The place of the centre of the full text at the start of the scroll, in millimetres.
 const SCROLL_FROM: f32 = 4400.0;
 /// The place of the centre of the full text at the end of the scroll, in millimetres.
-const SCROLL_TO: f32 = -3400.0;
+const SCROLL_TO: f32 = -2800.0;
 
 /// The turns of the spiral of the star around the tree.
 const STAR_TURNS: f32 = 3.0;
@@ -81,13 +83,13 @@ const LETTERS: [char; 9] = ['K', '+', 'M', '+', 'B', '2', '0', '2', '7'];
 /// The colours of the rockets.
 const ROCKET_COLORS: [Rgb; ROCKETS] = [GOLD, WHITE, RED, GOLD, GREEN, WHITE];
 
-/// Return the time in the loop, from 0 to 33.3 s. The loop count in one time
+/// Return the time in the loop, from 0 to 50 s. The loop count in one time
 /// wrap is a whole number, thus the wrap gives no jump. A speed above 0 gives
 /// at least one loop.
 fn loop_time(t: f32, params: &Params) -> f32 {
     if params.speed <= 0.0 {
         // Speed 0 stops the loop on the first letter, fully written.
-        return 0.85;
+        return 1.4;
     }
     let loops = libm::roundf(params.speed * LOOP_RATE * WRAP_SECONDS);
     let loops = loops.max(1.0);
@@ -118,21 +120,22 @@ fn chalk(pos: Vec3, s: f32) -> Rgb {
     if pos.y >= 0.0 {
         return dim(CHALK, 0.015 * fade_of(s));
     }
-    let fade_start = TEXT_END - TEXT_FADE_S;
     let fade = fade_of(s);
     let cover = if s < ALL_AT {
         let i = (((s - 0.2) / LETTER_S) as usize).min(LETTERS.len() - 1);
         let written = if s < 0.2 {
             0.0
         } else {
-            ((s - 0.2 - i as f32 * LETTER_S) / (LETTER_S * 0.8)).clamp(0.0, 1.0)
+            ((s - 0.2 - i as f32 * LETTER_S) / (LETTER_S * 0.7)).clamp(0.0, 1.0)
         };
         let unit = BIG_H / CAP_H;
         let x = pos.x / unit + GLYPH_W / 2.0;
         let y = (pos.z - BIG_Z) / unit + CAP_H / 2.0;
         letter_cover(LETTERS[i], x, y, written, Pen::new(BIG_H))
+    } else if s < YEAR_AT {
+        scroll_cover(pos, s)
     } else {
-        scroll_cover(pos, s, fade_start)
+        year_cover(pos)
     };
     dim(CHALK, cover * fade)
 }
@@ -140,10 +143,10 @@ fn chalk(pos: Vec3, s: f32) -> Rgb {
 /// Return the chalk cover of the full text "K+M+B 2027" at loop time `s`. The
 /// full text is too wide for the front. It travels across the front from the
 /// right to the left, with letters that people can read.
-fn scroll_cover(pos: Vec3, s: f32, fade_start: f32) -> f32 {
+fn scroll_cover(pos: Vec3, s: f32) -> f32 {
     let unit = SCROLL_H / CAP_H;
     let pen = Pen::new(SCROLL_H);
-    let k = ((s - ALL_AT) / (fade_start - ALL_AT)).clamp(0.0, 1.0);
+    let k = ((s - ALL_AT) / (YEAR_AT - ALL_AT)).clamp(0.0, 1.0);
     let centre = SCROLL_FROM + (SCROLL_TO - SCROLL_FROM) * k;
     let mut cover = 0.0f32;
     for (i, c) in LETTERS.iter().enumerate() {
@@ -158,6 +161,20 @@ fn scroll_cover(pos: Vec3, s: f32, fade_start: f32) -> f32 {
         cover = cover.max(letter_cover(*c, x, y, 1.0, pen));
     }
     cover
+}
+
+/// Return the chalk cover of the last two digits "27": "2" above "7".
+fn year_cover(pos: Vec3) -> f32 {
+    let height = 800.0;
+    let unit = height / CAP_H;
+    let (c, z) = if pos.z >= 975.0 {
+        ('2', 1400.0)
+    } else {
+        ('7', 550.0)
+    };
+    let x = pos.x / unit + GLYPH_W / 2.0;
+    let y = (pos.z - z) / unit + CAP_H / 2.0;
+    letter_cover(c, x, y, 1.0, Pen::new(height))
 }
 
 /// Return the place of the star at loop time `s`: the angle in turns and the height.
@@ -305,9 +322,48 @@ mod tests {
     #[test]
     fn loop_time_follows_the_default_speed() {
         let p = Params::default();
+        assert_eq!(LOOP_S, 50.0);
         assert!((loop_time(5.0, &p) - 5.0).abs() < 0.01);
-        assert!((loop_time(5.0 + LOOP_S, &p) - 5.0).abs() < 0.01);
-        assert_eq!(loop_time(30.0, &with_speed(0.0)), 0.85);
+        assert!((loop_time(55.0, &p) - 5.0).abs() < 0.01);
+        assert!((loop_time(49.0, &p) - 49.0).abs() < 0.01);
+        assert_eq!(loop_time(30.0, &with_speed(0.0)), 1.4);
+        let stopped = with_speed(0.0);
+        let left = Vec3::new(-333.0, -500.0, 1100.0);
+        assert!(sum(kmb(left, 3.0, &stopped)) > 100);
+        assert_eq!(kmb(left, 3.0, &stopped), kmb(left, 20.0, &stopped));
+    }
+
+    #[test]
+    fn the_letters_are_written_slower_and_hold() {
+        assert!((1.4..=1.5).contains(&LETTER_S));
+        let m = |s: f32| chalk(Vec3::new(-333.0, -500.0, 1100.0), s);
+        // The K is fully written before the end of its slot, and it holds.
+        assert_eq!(m(1.2), m(1.5));
+        assert!(sum(m(1.5)) > 100);
+        assert!((ALL_AT - (0.2 + 9.0 * LETTER_S)).abs() < 0.001);
+    }
+
+    #[test]
+    fn the_scroll_is_slower_and_ends_with_the_last_two_digits() {
+        let speed = (SCROLL_FROM - SCROLL_TO) / (YEAR_AT - ALL_AT);
+        assert!((450.0..=500.0).contains(&speed), "speed {speed}");
+        // The top of the plus sign is at the centre at one time. Half a second
+        // later, the same point of the plus sign is about 243 mm to the left.
+        let top = 1100.0 + (16.0 - 12.0) * SCROLL_H / CAP_H;
+        let first = SCROLL_FROM - 3.25 * SCROLL_CELL;
+        let at_centre = ALL_AT + first / speed;
+        let later = at_centre + 0.5;
+        assert!(scroll_cover(Vec3::new(0.0, -500.0, top), at_centre) > 0.5);
+        assert!(scroll_cover(Vec3::new(-243.0, -500.0, top), later) > 0.5);
+        assert!(scroll_cover(Vec3::new(0.0, -500.0, top), later) < 0.5);
+        // The end shows a 2 above a 7, and it holds until the fade.
+        let two = Vec3::new(0.0, -500.0, 1800.0);
+        let seven = Vec3::new(0.0, -500.0, 950.0);
+        let p = Params::default();
+        assert!(sum(kmb(two, 27.7, &p)) > 100);
+        assert!(sum(kmb(seven, 27.7, &p)) > 100);
+        assert_eq!(kmb(two, 27.7, &p), kmb(two, 28.8, &p));
+        assert!(sum(kmb(two, 29.6, &p)) < sum(kmb(two, 28.8, &p)));
     }
 
     #[test]
@@ -323,12 +379,13 @@ mod tests {
     #[test]
     fn slow_speeds_still_move_the_loop() {
         assert!(loop_time(50.0, &with_speed(0.01)) > 1.0);
+        assert!((loop_time(25.0, &with_speed(0.01)) - 12.5).abs() < 0.01);
     }
 
     #[test]
     fn the_chalk_is_on_the_front_and_dim_on_the_back() {
-        let front = sum(kmb(FRONT, 3.0, &Params::default()));
-        let back = sum(kmb(BACK, 3.0, &Params::default()));
+        let front = sum(kmb(FRONT, 6.6, &Params::default()));
+        let back = sum(kmb(BACK, 6.6, &Params::default()));
         assert!(front > 100);
         assert!(back < front / 10);
     }
@@ -336,9 +393,9 @@ mod tests {
     #[test]
     fn the_star_glows_at_the_top_and_the_shimmer_lights_the_tree() {
         let top = Vec3::new(0.0, -60.0, 2850.0);
-        assert!(sum(kmb(top, 24.0, &Params::default())) > 300);
+        assert!(sum(kmb(top, 40.7, &Params::default())) > 300);
         let low = Vec3::new(300.0, -400.0, 400.0);
-        assert!(sum(kmb(low, 31.0, &Params::default())) > 50);
+        assert!(sum(kmb(low, 47.7, &Params::default())) > 50);
         assert!(sum(kmb(low, LOOP_S - 0.01, &Params::default())) < 30);
     }
 
@@ -348,7 +405,7 @@ mod tests {
             scale: 300.0,
             ..Params::default()
         };
-        for t in [3.0, 10.0, 18.0, 27.0, 30.0] {
+        for t in [3.0, 15.0, 28.0, 35.0, 44.0, 47.0] {
             assert_eq!(kmb(FRONT, t, &p), kmb(FRONT, t, &Params::default()));
         }
     }
