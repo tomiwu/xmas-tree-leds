@@ -21,6 +21,7 @@ pub mod effect;
 mod effects_blocks;
 mod effects_fireworks;
 mod effects_fluid;
+mod effects_kmb;
 mod effects_more;
 mod effects_orbits;
 mod effects_planets;

@@ -94,6 +94,8 @@ The state has the fields `wifi` and `ip`. `wifi` is `none` (no saved data), `con
 
 `POST /api/cmd` takes these commands. They change the look of the built-in effects.
 
+The command `effect <name>` selects an effect. The names are in the `effects` list of `GET /api/state`. The list has the effect `kmb`, the Kolęda loop (see [spheres.md](spheres.md)).
+
 - `scale <mm>` sets the length of the spatial pattern in millimetres. The range is 50 to 10000. The default is 1000. A value outside the range gives status 400 with `OutOfRange`. A text that is not a number gives `BadNumber`.
 - `seed <n>` sets the seed of the random effects (`sparkle`, `fire`, `snow`, `twinkle`, `aurora`, `fireworks`, the planet effects, `orbits`, `shockwaves`, `blocks`, `lava_lamp`, `tornado`, `bouncing_balls` and `tree_show`). The range is 0 to 4294967295. The default is 0.
 - `text <words>` sets the words of the effects `text` and `text_rainbow`. The words are the rest of the line, so they can hold spaces. The tree cuts the spaces at the start and at the end. The words are UTF-8 with 1 to 64 bytes and no control character. A wrong text gives status 400 with `MissingArgument` (no words) or `BadText`. The tree saves the words in flash. The default is `Wesołych Świąt 🎄`. The words can hold a Unicode emoji or an alias like `:heart:`. The effect `emoji` shows all pictures. See [text.md](text.md).
