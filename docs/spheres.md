@@ -127,7 +127,7 @@ The effect `kmb` is a loop for the pastoral visit (Kolęda). It writes "K+M+B 20
 
 The back of the tree is very dim (1.5 %) while the text shows.
 
-- **`speed`**: The speed scales the playback. The time wrap of 100 s holds 3 loops at the default speed 70. Thus one loop takes 33.3 s. `speed 0` stops the loop at its start. At the slow positions 1 to 33, the time wrap holds 1 loop, thus one loop takes 100 s.
+- **`speed`**: The speed scales the playback. The time wrap of 100 s holds 3 loops at the default speed 70. Thus one loop takes 33.3 s. `speed 0` stops the loop and holds the first letter `K`, fully written. At the slow positions 1 to 33, the time wrap holds 1 loop, thus one loop takes 100 s.
 - **`scale`**, **`seed`**, **`color a`** and **`color b`**: The effect does not use them. The loop has its own sizes and colours.
 - The font of the text effects now has the sign `+`.
 

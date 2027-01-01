@@ -11,7 +11,7 @@ use core::f32::consts::TAU;
 use crate::color::Rgb;
 use crate::effect::{Params, blend, fract};
 use crate::effects_fireworks::{add, dim};
-use crate::effects_more::{smooth, unit_hash};
+use crate::effects_more::{position_hash, smooth, unit_hash};
 use crate::effects_text::{Pen, letter_cover};
 use crate::speed::WRAP_SECONDS;
 use crate::strokes::{CAP_H, GLYPH_W};
@@ -53,9 +53,9 @@ const SCROLL_H: f32 = 850.0;
 /// The distance between two letters of the full text, in millimetres.
 const SCROLL_CELL: f32 = 850.0;
 /// The place of the centre of the full text at the start of the scroll, in millimetres.
-const SCROLL_FROM: f32 = 3300.0;
+const SCROLL_FROM: f32 = 4400.0;
 /// The place of the centre of the full text at the end of the scroll, in millimetres.
-const SCROLL_TO: f32 = -3300.0;
+const SCROLL_TO: f32 = -4400.0;
 
 /// The turns of the spiral of the star around the tree.
 const STAR_TURNS: f32 = 3.0;
@@ -85,6 +85,10 @@ const ROCKET_COLORS: [Rgb; ROCKETS] = [GOLD, WHITE, RED, GOLD, GREEN, WHITE];
 /// wrap is a whole number, thus the wrap gives no jump. A speed above 0 gives
 /// at least one loop.
 fn loop_time(t: f32, params: &Params) -> f32 {
+    if params.speed <= 0.0 {
+        // Speed 0 stops the loop on the first letter, fully written.
+        return LETTER_S;
+    }
     let loops = libm::roundf(params.speed * LOOP_RATE * WRAP_SECONDS);
     let slow = params.speed > 0.0 && loops < 1.0;
     let loops = if slow { 1.0 } else { loops };
@@ -102,15 +106,21 @@ fn angle_gap(a: f32, b: f32) -> f32 {
     fract(a - b + 0.5) - 0.5
 }
 
+/// Return the brightness of the text at loop time `s`: 1, then a fade to 0.
+fn fade_of(s: f32) -> f32 {
+    let fade_start = TEXT_END - TEXT_FADE_S;
+    1.0 - smooth(((s - fade_start) / TEXT_FADE_S).clamp(0.0, 1.0))
+}
+
 /// Return the chalk light of a pixel at loop time `s`. One big letter shows at
 /// a time, written like with a pen. After the last letter, the full text
 /// "K+M+B 2027" travels across the front.
 fn chalk(pos: Vec3, s: f32) -> Rgb {
     if pos.y >= 0.0 {
-        return dim(CHALK, 0.015);
+        return dim(CHALK, 0.015 * fade_of(s));
     }
     let fade_start = TEXT_END - TEXT_FADE_S;
-    let fade = 1.0 - smooth(((s - fade_start) / TEXT_FADE_S).clamp(0.0, 1.0));
+    let fade = fade_of(s);
     let mut cover = 0.0f32;
     if s < ALL_AT {
         let i = (((s - 0.2) / LETTER_S) as usize).min(LETTERS.len() - 1);
@@ -183,7 +193,7 @@ fn star(pos: Vec3, s: f32) -> Rgb {
 /// Return the light of the tail behind the star. The tail follows the spiral
 /// while the star climbs. It sparkles.
 fn tail(pos: Vec3, s: f32, a: f32, z: f32) -> f32 {
-    if s >= CLIMB_END {
+    if s >= GLOW_END {
         return 0.0;
     }
     let back = angle_gap(a, turns(pos));
@@ -193,16 +203,17 @@ fn tail(pos: Vec3, s: f32, a: f32, z: f32) -> f32 {
     }
     let tail_z = z - along * TAIL_TURNS / STAR_TURNS * (STAR_TOP_Z - 150.0);
     let dz = (pos.z - tail_z).abs();
-    let sparkle = 0.6 + 0.4 * unit_hash((pos.z as i32 as u32).wrapping_mul(31) ^ (s * 12.0) as u32);
-    (1.0 - along) * (1.0 - dz / 240.0).clamp(0.0, 1.0) * 0.9 * sparkle
+    let sparkle = 0.6 + 0.4 * unit_hash(position_hash(pos, (s * 12.0) as u32));
+    let fade = ((GLOW_END - s) / (GLOW_END - CLIMB_END)).clamp(0.0, 1.0);
+    fade * (1.0 - along) * (1.0 - dz / 240.0).clamp(0.0, 1.0) * 0.9 * sparkle
 }
 
 /// Return the light of the rockets at loop time `s`.
 fn rockets(pos: Vec3, s: f32) -> Rgb {
-    if s < GLOW_END || s > ROCKET_END + 0.3 {
+    if s < GLOW_END || s > ROCKET_END + 1.2 {
         return Rgb::BLACK;
     }
-    let k = ((s - GLOW_END) / (ROCKET_END - GLOW_END)).clamp(0.0, 1.0);
+    let k = ((s - GLOW_END) / (ROCKET_END - GLOW_END)).clamp(0.0, 1.0 + ROCKET_TAIL);
     let mut light = Rgb::BLACK;
     for (i, color) in ROCKET_COLORS.iter().enumerate() {
         light = add(light, dim(*color, rocket(pos, k, i)));
@@ -217,7 +228,7 @@ fn rocket(pos: Vec3, k: f32, i: usize) -> f32 {
     // Distance along the path: compare the height, and the angle at that height.
     let along = (pos.z - 80.0) / (STAR_TOP_Z - 80.0);
     let behind = k - along;
-    if along < 0.0 || behind < 0.0 || behind > ROCKET_TAIL {
+    if along < 0.0 || along > 1.0 || behind < 0.0 || behind > ROCKET_TAIL {
         return 0.0;
     }
     let path_a = start * (1.0 - along);
@@ -229,19 +240,15 @@ fn rocket(pos: Vec3, k: f32, i: usize) -> f32 {
 
 /// Return the golden shimmer that goes down the tree after the flash.
 fn shimmer(pos: Vec3, s: f32) -> Rgb {
-    if s < ROCKET_END || s > LOOP_S {
+    if s < ROCKET_END {
         return Rgb::BLACK;
     }
     let k = ((s - ROCKET_END) / (SHIMMER_END - ROCKET_END)).clamp(0.0, 1.0);
     let front = STAR_TOP_Z - k * (STAR_TOP_Z + 300.0);
     let band = (1.0 - (pos.z - front).abs() / 450.0).clamp(0.0, 1.0);
-    let sparkle = unit_hash(
-        (pos.x as i32 as u32).wrapping_mul(7)
-            ^ (pos.z as i32 as u32).wrapping_mul(131)
-            ^ ((s * 10.0) as u32),
-    );
+    let sparkle = unit_hash(position_hash(pos, (s * 10.0) as u32));
     let fade = 1.0 - smooth(((s - SHIMMER_END) / (LOOP_S - SHIMMER_END)).clamp(0.0, 1.0));
-    let glow = (1.0 - k) * 0.25;
+    let glow = 0.25 * smooth((k / 0.2).min(1.0));
     dim(GOLD, (band * (0.45 + 0.55 * sparkle) + glow) * fade)
 }
 
@@ -290,7 +297,7 @@ mod tests {
         let p = Params::default();
         assert!((loop_time(5.0, &p) - 5.0).abs() < 0.01);
         assert!((loop_time(5.0 + LOOP_S, &p) - 5.0).abs() < 0.01);
-        assert_eq!(loop_time(30.0, &with_speed(0.0)), 0.0);
+        assert_eq!(loop_time(30.0, &with_speed(0.0)), LETTER_S);
     }
 
     #[test]
