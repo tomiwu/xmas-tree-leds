@@ -244,6 +244,11 @@ impl Programs {
         self.active
     }
 
+    /// Return true when a program draws the frame.
+    pub fn is_active(&self) -> bool {
+        self.active && self.running().is_some()
+    }
+
     /// Stop the program. The effect runs. The program stays saved.
     pub fn stop(&mut self) {
         self.active = false;

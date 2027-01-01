@@ -56,6 +56,7 @@ pub mod remote_state;
 pub mod scan;
 pub mod schedule;
 pub mod scroll;
+pub mod show;
 pub mod snake;
 pub mod speed;
 pub mod spiral;

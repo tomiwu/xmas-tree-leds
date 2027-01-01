@@ -592,7 +592,12 @@ mod tests {
             );
             Self {
                 remote,
-                engine: Engine::new(FakeSink::default(), FakeStore::default(), &positions),
+                engine: {
+                    let mut engine =
+                        Engine::new(FakeSink::default(), FakeStore::default(), &positions);
+                    engine.execute_line("on").unwrap();
+                    engine
+                },
                 keys: KeyRing::new(KEY_ID, RemoteKey::new(SECRET)),
                 online: true,
                 has_url: true,

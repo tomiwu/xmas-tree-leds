@@ -21,6 +21,7 @@ use crate::prog_run::{ProgStatus, Programs};
 use crate::remote_state::RemoteState;
 use crate::scan::{Scan, ScanPhase, fill_frame};
 use crate::schedule::{Schedule, ScheduleStatus, load_schedule};
+use crate::show::{Show, ShowSaver, effect_name, load_show, save_show};
 use crate::speed::speed_from_percent;
 use crate::spiral::Positions;
 use crate::storage::{CONFIG_LEN, decode_config, encode_config};
@@ -219,6 +220,28 @@ pub struct Engine<S: PixelSink, K: KvStore> {
     network: NetInfo,
     /// The saved programs of the program language.
     programs: Programs,
+    /// The delayed save of the show.
+    saver: ShowSaver,
+    /// The reset reason and the boot count that the firmware set.
+    boot: BootInfo,
+}
+
+/// The reset reason and the boot count of the board. The firmware sets them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BootInfo {
+    /// The name of the reset reason, for example `poweron` or `brownout`.
+    pub reset: &'static str,
+    /// The number of boots, this boot included.
+    pub boots: u32,
+}
+
+impl Default for BootInfo {
+    fn default() -> Self {
+        Self {
+            reset: "unknown",
+            boots: 0,
+        }
+    }
 }
 
 impl<S: PixelSink, K: KvStore> Engine<S, K> {
@@ -256,6 +279,8 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
             remote: RemoteState::default(),
             network: NetInfo::default(),
             programs,
+            saver: ShowSaver::new(Show::boot_default()),
+            boot: BootInfo::default(),
         };
         engine
             .positions
@@ -264,6 +289,8 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
         engine.params.layout = load_layout(&engine.store);
         engine.set_speed(DEFAULT_SPEED);
         engine.sync_look();
+        engine.restore_show();
+        engine.saver = ShowSaver::new(engine.current_show());
         engine
     }
 
@@ -502,6 +529,75 @@ impl<S: PixelSink, K: KvStore> Engine<S, K> {
             phase => self.render_scan(phase, now_ms),
         }
         self.sink.write_frame(&self.frame);
+        self.save_show_if_due(now_ms);
+    }
+
+    /// Return the show of the tree now.
+    fn current_show(&self) -> Show {
+        let (effect, effect_len) = effect_name(self.effect.name);
+        Show {
+            effect,
+            effect_len,
+            program: self.programs.is_active(),
+            speed: self.speed,
+            brightness: self.brightness,
+            on: self.on,
+            color_a: self.params.color_a,
+            color_b: self.params.color_b,
+        }
+    }
+
+    /// Restore the saved show at the boot. Without a saved show, the tree
+    /// starts off, so the boot does not light all LEDs white.
+    fn restore_show(&mut self) {
+        let Some(show) = load_show(&self.store) else {
+            self.on = false;
+            return;
+        };
+        if let Some(effect) = find_effect(show.effect_name()) {
+            self.effect = effect;
+        }
+        if !show.program {
+            self.programs.stop();
+        }
+        self.brightness = show.brightness;
+        self.on = show.on;
+        self.set_speed(show.speed);
+        if self.look.palette.is_none() {
+            self.params.color_a = show.color_a;
+            self.params.color_b = show.color_b;
+        }
+    }
+
+    /// Save the show when the delayed save is due. A failed save tries again later.
+    fn save_show_if_due(&mut self, now_ms: u64) {
+        let current = self.current_show();
+        let Some(show) = self.saver.poll(current, now_ms) else {
+            return;
+        };
+        if save_show(&mut self.store, &show).is_ok() {
+            self.saver.mark_saved(show);
+        } else {
+            self.saver.mark_failed(now_ms);
+        }
+    }
+
+    /// Save the show now if it changed. The firmware calls this before a planned restart.
+    pub fn save_show_now(&mut self) {
+        let current = self.current_show();
+        if self.saver.differs_from_saved(current) && save_show(&mut self.store, &current).is_ok() {
+            self.saver.mark_saved(current);
+        }
+    }
+
+    /// Set the reset reason and the boot count for `/api/state`.
+    pub fn set_boot_info(&mut self, boot: BootInfo) {
+        self.boot = boot;
+    }
+
+    /// Return the reset reason and the boot count.
+    pub fn boot_info(&self) -> BootInfo {
+        self.boot
     }
 
     /// Render a scan phase. A flash ignores the user brightness. It obeys the
@@ -560,6 +656,7 @@ mod tests {
             ..Config::default()
         };
         engine.set_config(config).unwrap();
+        engine.on = true;
         engine
     }
 
@@ -1054,6 +1151,7 @@ mod tests {
         let positions = default_positions(200);
         let mut engine = Engine::new(FakeSink::default(), FakeStore::default(), &positions);
         engine.set_config(Config::default()).unwrap();
+        engine.on = true;
         engine.tick(T0);
         engine
     }
@@ -1134,6 +1232,7 @@ mod tests {
         let frame_for = |positions: &[PixelPos]| {
             let mut engine = Engine::new(FakeSink::default(), FakeStore::default(), positions);
             engine.set_config(Config::default()).unwrap();
+            engine.on = true;
             engine.tick(T0);
             engine.execute_line("game snake start").unwrap();
             engine.tick(T0 + 1);
@@ -1393,6 +1492,173 @@ mod tests {
         engine.tick(10);
         let frame = engine.sink().frames.last().unwrap().clone();
         assert!(frame.pixels().iter().all(|p| *p == Rgb::BLACK));
+    }
+    use crate::engine::BootInfo;
+    use crate::show::{SHOW_KEY, load_show};
+    type ShowEngine = Engine<FakeSink, FakeStore>;
+
+    fn boot(store: FakeStore) -> ShowEngine {
+        Engine::new(FakeSink::default(), store, &[])
+    }
+
+    fn kept(engine: &mut ShowEngine) -> FakeStore {
+        FakeStore {
+            entries: engine.store_mut().entries.clone(),
+            ..FakeStore::default()
+        }
+    }
+
+    #[test]
+    fn a_tree_without_a_saved_show_starts_off() {
+        let mut engine = boot(FakeStore::default());
+        assert!(!engine.status().on);
+        engine.tick(10_000);
+        assert!(load_show_of(&mut engine).is_none());
+    }
+
+    fn load_show_of(engine: &mut ShowEngine) -> Option<crate::show::Show> {
+        load_show(&kept(engine))
+    }
+
+    #[test]
+    fn the_last_show_comes_back_after_a_restart() {
+        let mut engine = boot(FakeStore::default());
+        for line in [
+            "on",
+            "effect fireworks",
+            "speed 38",
+            "brightness 80",
+            "color a 5c0701",
+            "color b 010203",
+        ] {
+            engine.execute_line(line).unwrap();
+        }
+        engine.tick(1_000);
+        engine.tick(5_999);
+        assert!(load_show_of(&mut engine).is_none());
+        engine.tick(6_000);
+        let saved = load_show_of(&mut engine).expect("saved after 5 s");
+        assert_eq!((saved.speed, saved.brightness, saved.on), (38, 80, true));
+        let mut restarted = boot(kept(&mut engine));
+        let status = restarted.status();
+        assert_eq!(status.effect, "fireworks");
+        assert_eq!((status.speed, status.brightness, status.on), (38, 80, true));
+        assert_eq!(
+            restarted.status().color_a,
+            crate::color::Rgb::new(0x5c, 7, 1)
+        );
+        assert_eq!(restarted.status().color_b, crate::color::Rgb::new(1, 2, 3));
+        // The restored show is the saved show, so the boot writes nothing.
+        restarted.tick(60_000);
+        assert_eq!(load_show_of(&mut restarted), Some(saved));
+    }
+
+    #[test]
+    fn a_tree_that_was_off_starts_off_with_its_effect() {
+        let mut engine = boot(FakeStore::default());
+        engine.execute_line("effect tree_show").unwrap();
+        engine.execute_line("off").unwrap();
+        engine.tick(0);
+        engine.tick(5_000);
+        let restarted = boot(kept(&mut engine));
+        assert!(!restarted.status().on);
+        assert_eq!(restarted.status().effect, "tree_show");
+    }
+
+    #[test]
+    fn a_saved_palette_gives_its_colours_after_the_restart() {
+        let mut engine = boot(FakeStore::default());
+        engine.execute_line("palette gold").unwrap();
+        engine.tick(0);
+        engine.tick(5_000);
+        let restarted = boot(kept(&mut engine));
+        assert_eq!(restarted.status().palette, "gold");
+        assert_eq!(
+            restarted.status().color_a,
+            crate::look::find_palette("gold").unwrap().color_a
+        );
+    }
+
+    #[test]
+    fn a_failed_save_tries_again_and_a_damaged_record_starts_off() {
+        let mut engine = boot(FakeStore::default());
+        engine.execute_line("effect fire").unwrap();
+        engine.store_mut().fail = true;
+        engine.tick(0);
+        engine.tick(5_000);
+        assert!(load_show_of(&mut engine).is_none());
+        engine.store_mut().fail = false;
+        engine.tick(9_999);
+        assert!(load_show_of(&mut engine).is_none());
+        engine.tick(10_000);
+        assert!(load_show_of(&mut engine).is_some());
+        let mut store = kept(&mut engine);
+        store.entries.get_mut(SHOW_KEY).unwrap()[3] ^= 0x55;
+        let restarted = boot(store);
+        assert!(!restarted.status().on);
+        assert_eq!(restarted.status().effect, "solid");
+    }
+
+    #[test]
+    fn the_boot_info_is_in_the_engine() {
+        let mut engine = boot(FakeStore::default());
+        assert_eq!(engine.boot_info(), BootInfo::default());
+        let info = BootInfo {
+            reset: "brownout",
+            boots: 4,
+        };
+        engine.set_boot_info(info);
+        assert_eq!(engine.boot_info(), info);
+    }
+
+    #[test]
+    fn a_chosen_effect_stays_after_a_restart_even_with_a_saved_program() {
+        let mut engine = boot(FakeStore::default());
+        engine.execute_line("on").unwrap();
+        engine
+            .execute_line("prog set function render3D(i, x, y, z) { rgb(1, 0, z) }")
+            .unwrap();
+        for t in (0..=12_000).step_by(1_000) {
+            engine.tick(t);
+        }
+        assert_eq!(
+            engine.program_status().state,
+            crate::prog_run::ProgState::Good
+        );
+        // The program runs: a restart starts it again.
+        engine.tick(18_000);
+        let restarted = boot(kept(&mut engine));
+        assert_eq!(
+            restarted.program_status().state,
+            crate::prog_run::ProgState::Good
+        );
+        // An effect stops the program: a restart keeps the effect.
+        engine.execute_line("effect fire").unwrap();
+        engine.tick(19_000);
+        engine.tick(24_000);
+        let restarted = boot(kept(&mut engine));
+        assert_ne!(
+            restarted.program_status().state,
+            crate::prog_run::ProgState::Good
+        );
+        assert_eq!(restarted.status().effect, "fire");
+    }
+
+    #[test]
+    fn save_show_now_saves_a_changed_show_before_a_planned_restart() {
+        let mut engine = boot(FakeStore::default());
+        engine.save_show_now();
+        assert!(load_show_of(&mut engine).is_none());
+        engine.execute_line("on").unwrap();
+        engine.execute_line("effect snow").unwrap();
+        engine.save_show_now();
+        let restarted = boot(kept(&mut engine));
+        assert!(restarted.status().on);
+        assert_eq!(restarted.status().effect, "snow");
+        engine.store_mut().fail = true;
+        engine.execute_line("effect fire").unwrap();
+        engine.save_show_now();
+        assert_eq!(boot(kept(&mut engine)).status().effect, "snow");
     }
 }
 

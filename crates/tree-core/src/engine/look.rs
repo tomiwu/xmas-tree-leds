@@ -110,6 +110,7 @@ mod tests {
             ..Config::default()
         };
         engine.set_config(config).unwrap();
+        engine.on = true;
         engine
     }
 
@@ -147,6 +148,7 @@ mod tests {
             ..Config::default()
         };
         engine.set_config(config).unwrap();
+        engine.on = true;
         for line in ["effect sparkle", "color a ffffff", "color b 000000"] {
             engine.execute_line(line).unwrap();
         }
@@ -323,6 +325,7 @@ mod tests {
             ..Config::default()
         };
         engine.set_config(config).unwrap();
+        engine.on = true;
         engine.execute_line("effect text").unwrap();
         engine.execute_line("speed 0").unwrap();
         engine.execute_line("text I").unwrap();
