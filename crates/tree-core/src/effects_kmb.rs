@@ -55,7 +55,7 @@ const SCROLL_CELL: f32 = 800.0;
 /// The place of the centre of the full text at the start of the scroll, in millimetres.
 const SCROLL_FROM: f32 = 4400.0;
 /// The place of the centre of the full text at the end of the scroll, in millimetres.
-const SCROLL_TO: f32 = -4400.0;
+const SCROLL_TO: f32 = -3400.0;
 
 /// The turns of the spiral of the star around the tree.
 const STAR_TURNS: f32 = 3.0;
@@ -87,7 +87,7 @@ const ROCKET_COLORS: [Rgb; ROCKETS] = [GOLD, WHITE, RED, GOLD, GREEN, WHITE];
 fn loop_time(t: f32, params: &Params) -> f32 {
     if params.speed <= 0.0 {
         // Speed 0 stops the loop on the first letter, fully written.
-        return 1.0;
+        return 0.85;
     }
     let loops = libm::roundf(params.speed * LOOP_RATE * WRAP_SECONDS);
     let loops = loops.max(1.0);
@@ -147,7 +147,7 @@ fn scroll_cover(pos: Vec3, s: f32, fade_start: f32) -> f32 {
     let centre = SCROLL_FROM + (SCROLL_TO - SCROLL_FROM) * k;
     let mut cover = 0.0f32;
     for (i, c) in LETTERS.iter().enumerate() {
-        // The lower line "2027" has a space before it.
+        // A space comes before "2027".
         let gap = if i >= 5 { SCROLL_CELL * 0.5 } else { 0.0 };
         let place = centre + (i as f32 - 4.25) * SCROLL_CELL + gap;
         if (pos.x - place).abs() > SCROLL_CELL * 0.5 {
@@ -307,7 +307,7 @@ mod tests {
         let p = Params::default();
         assert!((loop_time(5.0, &p) - 5.0).abs() < 0.01);
         assert!((loop_time(5.0 + LOOP_S, &p) - 5.0).abs() < 0.01);
-        assert_eq!(loop_time(30.0, &with_speed(0.0)), 1.0);
+        assert_eq!(loop_time(30.0, &with_speed(0.0)), 0.85);
     }
 
     #[test]
