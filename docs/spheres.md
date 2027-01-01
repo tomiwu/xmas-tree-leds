@@ -113,21 +113,22 @@ curl -X POST --data 'effect tree_show' http://<tree>/api/cmd
 
 ## Kolęda loop `kmb`
 
-The effect `kmb` is a loop for the pastoral visit (Kolęda). It writes "K+M+B 2027" in warm chalk white on the front of the tree. Then the star of Bethlehem climbs around the tree. Rockets fly up to the star. At the default speed, one loop takes 33.3 s. Then the loop starts again.
+The effect `kmb` is a loop for the pastoral visit (Kolęda). It writes "K+M+B 2027" in warm chalk white on the front of the tree. Then the star of Bethlehem climbs around the tree. Rockets fly up to the star. At the default speed, one loop takes 50 s. Then the loop starts again.
 
 | Loop time | What the tree shows |
 |-----------|---------------------|
-| 0 to 6.7 s | The tree writes "K+M+B 2027", one big letter at a time, like with a pen. Each letter is 1000 mm high, as in the effect `text`. |
-| 6.7 to 13 s | The full text "K+M+B 2027" travels across the front, from the right to the left. The letters are 850 mm high. The full text is too wide for the front, thus it cannot stand still and stay readable. Then the text fades out. |
-| 13 to 23 s | A bright golden star with a soft tail climbs in a spiral from the base to the top. The spiral has 3 turns. The star starts and ends at the front, thus the front sees the star on each turn. The tail sparkles. |
-| 23 to 25 s | The star stops at the top and glows. |
-| 25 to 29 s | Six rockets (gold, white, red and green) fly up from the base. Their paths come together at the star. |
-| 29 to 31.5 s | The star flashes. A soft golden shimmer goes down the tree. |
-| 31.5 to 33.3 s | The light fades out. Then the loop starts again. |
+| 0 to 12.8 s | The tree writes "K+M+B 2027", one big letter at a time, like with a pen. Each letter takes 1.4 s: the tree writes it in about 1.0 s and holds it for about 0.4 s. Each letter is 1000 mm high, as in the effect `text`. |
+| 12.8 to 27.6 s | The full text "K+M+B 2027" travels across the front, from the right to the left, at about 486 mm/s. The letters are 850 mm high. The full text is too wide for the front, thus it cannot stand still and stay readable. |
+| 27.6 to 29.7 s | The scroll stops. The last two digits "27" show in the centre: "2" above "7". They hold for 1.3 s. Then the text fades out. |
+| 29.7 to 39.7 s | A bright golden star with a soft tail climbs in a spiral from the base to the top. The spiral has 3 turns. The star starts and ends at the front, thus the front sees the star on each turn. The tail sparkles. |
+| 39.7 to 41.7 s | The star stops at the top and glows. |
+| 41.7 to 45.7 s | Six rockets (gold, white, red and green) fly up from the base. Their paths come together at the star. |
+| 45.7 to 48.2 s | The star flashes. A soft golden shimmer goes down the tree. |
+| 48.2 to 50 s | The light fades out. Then the loop starts again. |
 
 The back of the tree is very dim (1.5 %) while the text shows.
 
-- **`speed`**: The speed scales the playback. The time wrap of 100 s holds 3 loops at the default speed 70. Thus one loop takes 33.3 s. `speed 0` stops the loop and holds the first letter `K`, fully written. At the slow positions 1 to 55, the time wrap holds 1 loop, thus one loop takes 100 s.
+- **`speed`**: The speed scales the playback. The time wrap of 100 s holds 2 loops at the default speed 70. Thus one loop takes 50 s. `speed 0` stops the loop and holds the first letter `K`, fully written. At the slow positions 1 to 63, the time wrap holds 1 loop, thus one loop takes 100 s.
 - **`scale`**, **`seed`**, **`color a`** and **`color b`**: The effect does not use them. The loop has its own sizes and colours.
 - The font of the text effects now has the sign `+`.
 
