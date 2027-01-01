@@ -27,14 +27,12 @@ use core::fmt::{self, Write};
 use crate::auth::{AuthError, Authorization, Decision};
 use crate::buf::{ByteBuf, ByteOps};
 use crate::command::ParseError;
-use crate::config::Config;
 use crate::dns::PORTAL_URL;
 use crate::effect::EFFECTS;
-use crate::engine::{Engine, Reply, Status, hex};
+use crate::engine::{Engine, Reply, hex};
 use crate::game::GameKind;
 use crate::layout::{Surface, TextMode, name_of};
 use crate::map::{MAP_MAX, MapError};
-use crate::net_info::NetInfo;
 use crate::ota::OtaError;
 use crate::ports::{KvStore, PixelSink};
 use crate::prog::{ProgError, SOURCE_MAX};
@@ -331,15 +329,17 @@ impl fmt::Display for ProgJson {
 }
 
 /// Write the state as JSON. It has the effect list so that the page can show it.
-fn write_state(
+fn write_state<S: PixelSink, K: KvStore>(
     w: &mut impl fmt::Write,
-    status: &Status,
-    config: &Config,
-    pixels: usize,
-    now_ms: u64,
-    remote: (bool, bool),
-    network: NetInfo,
+    engine: &Engine<S, K>,
 ) -> fmt::Result {
+    let status = &engine.shown_status();
+    let config = engine.config();
+    let pixels = engine.frame().pixels().len();
+    let now_ms = engine.now_ms();
+    let remote = engine.remote_flags();
+    let network = engine.network();
+    let boot = engine.boot_info();
     write!(
         w,
         concat!(
@@ -369,7 +369,7 @@ fn write_state(
             r#""scale_mm":{},"seed":{},"palette":"{}","text":"{}","#,
             r#""textmode":"{}","textsurface":"{}","textspin":{},"textx":{},"textz":{},"textdir":{},"textfront":{},"#,
             r#""time_ms":{},"wifi":"{}","ip":"{}",{}"#,
-            r#""remote_url_set":{},"remote_key_set":{},"remote":"{}"}}"#
+            r#""remote_url_set":{},"remote_key_set":{},"remote":"{}","reset":"{}","boots":{}}}"#
         ),
         pixels,
         config.color_order.name(),
@@ -393,19 +393,13 @@ fn write_state(
         remote.0,
         remote.1,
         status.remote,
+        boot.reset,
+        boot.boots,
     )
 }
 
 fn state<'a, S: PixelSink, K: KvStore>(engine: &Engine<S, K>, out: &'a mut Buffer) -> Response<'a> {
-    let written = write_state(
-        out,
-        &engine.shown_status(),
-        engine.config(),
-        engine.frame().pixels().len(),
-        engine.now_ms(),
-        engine.remote_flags(),
-        engine.network(),
-    );
+    let written = write_state(out, engine);
     reply(200, JSON, written, out)
 }
 
@@ -678,6 +672,7 @@ mod tests {
     use crate::config::Config;
     use crate::frame::{MAX_PIXELS, PixelPos};
     use crate::net::WifiState;
+    use crate::net_info::NetInfo;
     use crate::remote_state::RemoteState;
     use crate::storage::{encode_positions, positions_len};
     use crate::testing::{FakeSink, FakeStore};
@@ -698,6 +693,7 @@ mod tests {
             ..Config::default()
         };
         engine.set_config(config).unwrap();
+        engine.execute_line("on").unwrap();
         engine
     }
 
@@ -774,7 +770,7 @@ mod tests {
                 r#""text":"Wesołych Świąt 🎄","textmode":"letters","textsurface":"front","#,
                 r#""textspin":false,"textx":0,"textz":0,"textdir":0,"textfront":0,"time_ms":0,"wifi":"none","ip":"","#,
                 r#""prog":"none","prog_id":"","prog_good":"","prog_failed":"","#,
-                r#""remote_url_set":false,"remote_key_set":false,"remote":"off"}}"#
+                r#""remote_url_set":false,"remote_key_set":false,"remote":"off","reset":"unknown","boots":0}}"#
             ),
             EFFECTS[0].name,
             names.join(","),
@@ -971,6 +967,7 @@ mod tests {
             ..Config::default()
         };
         engine.set_config(config).unwrap();
+        engine.execute_line("on").unwrap();
         let body = call(&mut engine, Method::Get, "/api/frame", b"").2;
         assert_eq!(body.unwrap_err().len(), MAX_PIXELS * 3);
     }
@@ -1035,6 +1032,7 @@ mod tests {
             ..Config::default()
         };
         engine.set_config(config).unwrap();
+        engine.execute_line("on").unwrap();
         let record = map_record(750);
         let (status, body) = map_call(&mut engine, Method::Post, &record);
         assert_eq!((status, body.as_slice()), (200, &br#"{"ok":true}"#[..]));
@@ -1069,6 +1067,7 @@ mod tests {
             ..Config::default()
         };
         engine.set_config(config).unwrap();
+        engine.execute_line("on").unwrap();
         engine.clear_map().unwrap();
         let (status, body) = map_call(&mut engine, Method::Get, b"");
         assert_eq!((status, body.len()), (200, positions_len(680)));
@@ -1083,6 +1082,7 @@ mod tests {
             ..Config::default()
         };
         engine.set_config(config).unwrap();
+        engine.execute_line("on").unwrap();
         engine.clear_map().unwrap();
         let (status, body) = map_call(&mut engine, Method::Get, b"");
         assert_eq!((status, body.len()), (200, positions_len(MAX_PIXELS)));
@@ -1171,19 +1171,7 @@ mod tests {
 
     #[test]
     fn write_errors_are_returned() {
-        let status = engine().status();
-        assert!(
-            write_state(
-                &mut Failing,
-                &status,
-                &Config::default(),
-                3,
-                0,
-                (false, false),
-                NetInfo::default()
-            )
-            .is_err()
-        );
+        assert!(write_state(&mut Failing, &engine()).is_err());
         assert!(write_effects(&mut Failing).is_err());
     }
 
@@ -1369,14 +1357,14 @@ mod tests {
         assert!(
             get(&mut engine, "/api/state")
                 .2
-                .ends_with(r#""remote_url_set":false,"remote_key_set":false,"remote":"off"}"#)
+                .contains(r#""remote_url_set":false,"remote_key_set":false,"remote":"off","#)
         );
         let url = post_to(&mut engine, "/api/remote-url", "wss://relay.test/ws/board");
         assert_eq!(url, (200, String::from(r#"{"ok":true}"#)));
         assert_eq!(post_to(&mut engine, "/api/remote-key", KEY_HEX).0, 200);
         let state = get(&mut engine, "/api/state").2;
         assert!(
-            state.ends_with(r#""remote_url_set":true,"remote_key_set":true,"remote":"offline"}"#)
+            state.contains(r#""remote_url_set":true,"remote_key_set":true,"remote":"offline","#)
         );
         assert!(!state.contains("relay.test") && !state.contains(KEY_HEX));
     }
@@ -1394,16 +1382,18 @@ mod tests {
         ] {
             engine.set_remote_state(state);
             let body = get(&mut engine, "/api/state").2;
-            assert!(body.ends_with(&std::format!(r#""remote":"{name}"}}"#)));
+            assert!(body.contains(&std::format!(
+                r#""remote":"{name}","reset":"unknown","boots":0}}"#
+            )));
         }
         post_to(&mut engine, "/api/remote-key", "");
         let body = get(&mut engine, "/api/state").2;
-        assert!(body.ends_with(r#""remote":"off"}"#));
+        assert!(body.ends_with(r#""remote":"off","reset":"unknown","boots":0}"#));
         engine.set_remote_state(RemoteState::Connected);
         assert!(
             get(&mut engine, "/api/state")
                 .2
-                .ends_with(r#""remote":"off"}"#)
+                .ends_with(r#""remote":"off","reset":"unknown","boots":0}"#)
         );
         let Ok(Reply::Status(status)) = engine.execute_line("status") else {
             panic!("no status");

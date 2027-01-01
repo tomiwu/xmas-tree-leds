@@ -114,7 +114,13 @@ Rules:
 
 - The state has the fields `scale_mm`, `seed`, `palette` and `text`. The text of the command `status` has `scale=<mm> seed=<n> palette=<name> remote=<value>` at the end.
 - The firmware saves the three values in flash in the key `look`. The saved configuration is not changed. A missing or damaged record gives the defaults (1000 mm, seed 0, `custom`).
-- The tree does not save the colours of `custom`. After a restart, a saved palette gives its colours again. A saved `custom` gives the default colours.
+- The tree saves the show in flash in the key `show`: the effect, the speed, the brightness, the power (`on` or `off`) and the two colours. It saves the show 5 s after the last change. When the show changes again during these 5 s, the wait starts again. A show that keeps changing, for example with `auto`, is saved at the latest 30 s after the first change. A show that is the same as the saved show does not write the flash.
+- After a restart, the tree restores the saved show. Thus the tree starts the last effect that was on, with its speed, brightness, power and colours. A saved palette gives its colours again.
+- A missing or damaged `show` record gives the safe boot default: the tree starts off, with the effect `solid`. Thus the boot does not light all LEDs white.
+- The `show` record also says if a program of the program language runs. If an effect stopped the program, the restart keeps the effect and does not start the program again.
+- A schedule has priority over the restored power. At the first reading with a time, the schedule sets `on` or `off` for its window.
+- A failed save tries again after 5 s.
+- `GET /api/state` also has `"reset"` and `"boots"`. `reset` is the reason of the last reset: `poweron`, `external`, `software`, `panic`, `interrupt_watchdog`, `task_watchdog`, `watchdog`, `brownout`, `power_glitch`, `cpu_lockup` or `unknown`. Other rare reasons are `deepsleep`, `sdio`, `usb`, `jtag` and `efuse`. `boots` is the number of boots, this boot included. The tree saves the count in flash in the key `boots` at each boot.
 - The brightness and the current limiter work after the effect. These commands do not change them.
 - Any of these commands ends a running game, as the other commands do.
 

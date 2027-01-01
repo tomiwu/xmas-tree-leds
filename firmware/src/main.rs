@@ -1,5 +1,6 @@
 //! Firmware. It joins the home Wi-Fi or makes the hotspot. Keep this crate small: put logic in `tree-core`.
 
+mod boot;
 mod captive;
 mod http;
 mod nvs;
@@ -74,6 +75,7 @@ fn main() -> Result<(), EspError> {
     engine
         .set_default_token(http::DEFAULT_API_TOKEN)
         .expect("build.rs checks the API token");
+    engine.set_boot_info(boot::boot_info(&mut NvsStore::new(partition.clone())?));
     let engine = Arc::new(Mutex::new(engine));
     let clock = Instant::now();
     spawn_render_task(Arc::clone(&engine), clock).expect("the render task starts");
@@ -138,6 +140,11 @@ fn main() -> Result<(), EspError> {
         };
         if ota::restart_requested() || forgot_wifi {
             log::info!("restart: new firmware or changed Wi-Fi data");
+            // Save the last show before the restart. The delayed save can still wait.
+            engine
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .save_show_now();
             std::thread::sleep(RESTART_DELAY);
             esp_idf_svc::hal::reset::restart();
         }

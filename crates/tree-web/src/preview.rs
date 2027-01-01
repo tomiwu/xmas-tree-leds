@@ -131,6 +131,8 @@ impl Preview {
         };
         // The count is at most `MAX_PIXELS`, thus this cannot fail.
         let _ = engine.set_config(config);
+        // The preview has no saved show. It starts on, so it shows the effect.
+        let _ = engine.execute_line("on");
         Preview {
             engine,
             points: normalise(&positions),
