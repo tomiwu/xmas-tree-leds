@@ -17,7 +17,7 @@ The tree saves the words in flash. They stay after a restart. The words are 1 to
 
 ## What the tree shows
 
-- Every letter is a capital letter, also the Polish letters (`ł` gives `Ł`). The font has A to Z, 0 to 9, `Ą Ć Ę Ł Ń Ó Ś Ź Ż Ä Ö Ü` and `. , ! ? -`. A character that the font does not have is skipped.
+- Every letter is a capital letter, also the Polish letters (`ł` gives `Ł`). The font has A to Z, 0 to 9, `Ą Ć Ę Ł Ń Ó Ś Ź Ż Ä Ö Ü` and `. , ! ? - +`. A character that the font does not have is skipped.
 - A space gives a longer dark pause. A row of spaces gives one pause. After the last letter the tree is dark for a longer time, then the text starts again.
 - The letter is in the middle of the front. A capital letter is 1000 mm high and 670 mm wide (at the default `scale`). The stroke is 190 mm wide, about 3 times the distance of two pixels. The letter fills the widest part of the tree.
 - The back is black, not dim. A pixel is on the front when its Y value is below 0. The front shows colour B where there is no ink.
