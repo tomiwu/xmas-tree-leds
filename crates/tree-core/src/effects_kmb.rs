@@ -115,7 +115,8 @@ fn fade_of(s: f32) -> f32 {
 
 /// Return the chalk light of a pixel at loop time `s`. One big letter shows at
 /// a time, written like with a pen. After the last letter, the full text
-/// "K+M+B 2027" travels across the front.
+/// "K+M+B 2027" travels across the front. Then the last two digits "27" show
+/// one above the other.
 fn chalk(pos: Vec3, s: f32) -> Rgb {
     if pos.y >= 0.0 {
         return dim(CHALK, 0.015 * fade_of(s));
@@ -165,12 +166,12 @@ fn scroll_cover(pos: Vec3, s: f32) -> f32 {
 
 /// Return the chalk cover of the last two digits "27": "2" above "7".
 fn year_cover(pos: Vec3) -> f32 {
-    let height = 800.0;
+    let height = 720.0;
     let unit = height / CAP_H;
     let (c, z) = if pos.z >= 975.0 {
-        ('2', 1400.0)
+        ('2', 1460.0)
     } else {
-        ('7', 550.0)
+        ('7', 490.0)
     };
     let x = pos.x / unit + GLYPH_W / 2.0;
     let y = (pos.z - z) / unit + CAP_H / 2.0;
@@ -336,7 +337,9 @@ mod tests {
     #[test]
     fn the_letters_are_written_slower_and_hold() {
         assert!((1.4..=1.5).contains(&LETTER_S));
-        let m = |s: f32| chalk(Vec3::new(-333.0, -500.0, 1100.0), s);
+        // A pixel near the end of the last stroke of K.
+        let m = |s: f32| chalk(Vec3::new(250.0, -500.0, 658.3), s);
+        assert_eq!(sum(m(1.0)), 0);
         // The K is fully written before the end of its slot, and it holds.
         assert_eq!(m(1.2), m(1.5));
         assert!(sum(m(1.5)) > 100);
@@ -357,11 +360,13 @@ mod tests {
         assert!(scroll_cover(Vec3::new(-243.0, -500.0, top), later) > 0.5);
         assert!(scroll_cover(Vec3::new(0.0, -500.0, top), later) < 0.5);
         // The end shows a 2 above a 7, and it holds until the fade.
-        let two = Vec3::new(0.0, -500.0, 1800.0);
-        let seven = Vec3::new(0.0, -500.0, 950.0);
+        let two = Vec3::new(0.0, -500.0, 1100.0);
+        let seven = Vec3::new(0.0, -500.0, 850.0);
+        let gap = Vec3::new(0.0, -500.0, 975.0);
         let p = Params::default();
         assert!(sum(kmb(two, 27.7, &p)) > 100);
         assert!(sum(kmb(seven, 27.7, &p)) > 100);
+        assert_eq!(sum(kmb(gap, 27.7, &p)), 0);
         assert_eq!(kmb(two, 27.7, &p), kmb(two, 28.8, &p));
         assert!(sum(kmb(two, 29.6, &p)) < sum(kmb(two, 28.8, &p)));
     }
