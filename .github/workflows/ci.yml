@@ -21,61 +21,31 @@ env:
   CRAP_SHA256: 20ea8e184e2d5a30bb44426d96fa539a88a188dae47c082643d9be8d881412e1
   CRAP_LIMIT: 6
 
-# Branch protection uses these job names. Do not rename or remove a job.
+# Branch protection requires only the job gate. gate needs every other job except tree-map-macos.
 jobs:
-  fmt:
-    name: fmt
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: ${{ env.RUST_VERSION }}
-          components: rustfmt
-      - run: cargo fmt --all --check
-      # `firmware` is outside the workspace, so `cargo fmt --all` does not check it.
-      # rustfmt follows the `mod` items from `main.rs`.
-      - run: rustfmt --edition 2024 --check firmware/build.rs firmware/src/main.rs
-      # Check the relative links in the Markdown files (issue 22).
-      - run: scripts/check-links.test.sh
-      - run: scripts/check-links.sh
-
-  clippy:
-    name: clippy
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: ${{ env.RUST_VERSION }}
-          components: clippy
-          targets: wasm32-unknown-unknown
-      - uses: Swatinem/rust-cache@v2
-      - run: cargo clippy --workspace --all-targets -- -D warnings
-
-  test:
-    name: test
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: ${{ env.RUST_VERSION }}
-      - uses: Swatinem/rust-cache@v2
-      - run: cargo test --workspace
-      # The page tests and the loop tests need Node 22.6 or newer (type stripping).
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-      - run: node --test web/app.test.mjs
-      # Tests of the Kody relay app (issue 93). They use fakes and need no Kody and no network.
-      - run: scripts/kody-tests.sh
-      # Unit tests of the Sandcastle loop helpers (.sandcastle/lib), with the fake-PAT redaction test.
-      - run: scripts/loop-tests.sh
-      - run: scripts/web-size.sh
-      - run: scripts/check-image-size.test.sh
-      - run: scripts/package-release.test.sh
-      - run: scripts/ci-artifacts.test.sh
+  ci:
+    uses: tomiwu/actions/.github/workflows/rust-ci.yml@v1
+    with:
+      rust-toolchain: "1.100.1"
+      runs-on: ubuntu-latest
+      format-command: |
+        cargo fmt --all --check
+        rustfmt --edition 2024 --check firmware/build.rs firmware/src/main.rs
+        scripts/check-links.test.sh
+        scripts/check-links.sh
+      lint-command: cargo clippy --workspace --all-targets -- -D warnings
+      test-command: |
+        cargo test --workspace
+        node --test web/app.test.mjs
+        scripts/kody-tests.sh
+        scripts/loop-tests.sh
+        scripts/web-size.sh
+        scripts/check-image-size.test.sh
+        scripts/package-release.test.sh
+        scripts/ci-artifacts.test.sh
+      extra-setup-command: node --version
+      run-build: false
+      run-crap: false
 
   coverage:
     name: coverage
@@ -201,6 +171,7 @@ jobs:
 
   # This job is not required by branch protection. It builds the macOS binary for
   # `docs/mapping-cli.md`. A pull request only builds. A push to `main` keeps the file.
+
   tree-map-macos:
     name: tree-map-macos
     runs-on: macos-14
@@ -214,3 +185,14 @@ jobs:
           path: dist/tree-map
           if-no-files-found: error
           retention-days: 30
+
+  gate:
+    needs: [ci, coverage, wasm, crap, firmware-esp32, firmware-esp32s3]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Fail unless every needed job succeeded
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: '[[ "$RESULTS" =~ ^success( success)*$ ]]'

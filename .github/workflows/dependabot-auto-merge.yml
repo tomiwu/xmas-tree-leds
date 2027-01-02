@@ -1,0 +1,10 @@
+name: Dependabot auto-merge
+on:
+  pull_request:
+permissions: {}
+jobs:
+  auto-merge:
+    uses: tomiwu/actions/.github/workflows/dependabot-auto-merge.yml@v1
+    permissions:
+      contents: write
+      pull-requests: write
