@@ -66,13 +66,13 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: choinka-*
           path: dist
           merge-multiple: true
       # The release file name tells the platform. The user renames it to `tree-map`.
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: tree-map-macos
           path: map
