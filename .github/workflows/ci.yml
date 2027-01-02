@@ -122,7 +122,7 @@ jobs:
           scripts/package-release.sh esp32 "dev-${GITHUB_SHA::7}" dist
           size="$(stat -c %s dist/choinka-dev-*-esp32-merged.bin)"
           test "$size" -eq 4194304 || { echo "merged image is $size bytes" >&2; exit 1; }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: github.event_name == 'push'
         with:
           name: choinka-esp32
@@ -130,7 +130,7 @@ jobs:
           if-no-files-found: error
           retention-days: 30
       # The ELF file decodes a panic backtrace. See docs/flashing.md.
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: github.event_name == 'push'
         with:
           name: firmware-elf-esp32
@@ -153,7 +153,7 @@ jobs:
           scripts/package-release.sh esp32s3 "dev-${GITHUB_SHA::7}" dist
           size="$(stat -c %s dist/choinka-dev-*-esp32s3-merged.bin)"
           test "$size" -eq 4194304 || { echo "merged image is $size bytes" >&2; exit 1; }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: github.event_name == 'push'
         with:
           name: choinka-esp32s3
@@ -161,7 +161,7 @@ jobs:
           if-no-files-found: error
           retention-days: 30
       # The ELF file decodes a panic backtrace. See docs/flashing.md.
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: github.event_name == 'push'
         with:
           name: firmware-elf-esp32s3
@@ -178,7 +178,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/tree-map-macos
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: github.event_name == 'push'
         with:
           name: tree-map-macos
