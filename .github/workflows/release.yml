@@ -26,7 +26,7 @@ jobs:
       matrix:
         chip: [esp32, esp32s3]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # Build, install espflash 4.7.0, check the image size and run clippy.
       - uses: ./.github/actions/firmware
         with:
@@ -51,7 +51,7 @@ jobs:
     name: tree-map-macos
     runs-on: macos-14
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/tree-map-macos
       - uses: actions/upload-artifact@v4
         with:
