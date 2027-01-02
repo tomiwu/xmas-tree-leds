@@ -90,6 +90,7 @@ mod tests {
                 ..config
             })
             .unwrap();
+        engine.on = true;
         engine
     }
 
@@ -156,7 +157,9 @@ mod command_tests {
     const SRC: &str = "function render3D(i, x, y, z) {\n  hsv(z, 1, 1)\n}";
 
     fn engine() -> TestEngine {
-        TestEngine::new(FakeSink::default(), FakeStore::default(), &[])
+        let mut engine = TestEngine::new(FakeSink::default(), FakeStore::default(), &[]);
+        engine.on = true;
+        engine
     }
 
     #[test]

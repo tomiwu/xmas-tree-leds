@@ -25,11 +25,12 @@ pub type Glyph = &'static [Stroke];
 
 /// The letters. They are sorted by character for the binary search.
 #[rustfmt::skip]
-static GLYPHS: [(char, Glyph); 53] = [
+static GLYPHS: [(char, Glyph); 54] = [
     ('!', &[
         &[(8, 24), (8, 8)],
         &[(8, 1), (8, 2)],
     ]),
+    ('+', &[&[(3, 12), (13, 12)], &[(8, 7), (8, 17)]]),
     (',', &[
         &[(8, 3), (6, -3)],
     ]),

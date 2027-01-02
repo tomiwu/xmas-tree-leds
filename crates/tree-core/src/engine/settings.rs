@@ -117,6 +117,7 @@ mod tests {
             ..Config::default()
         };
         engine.set_config(config).unwrap();
+        engine.on = true;
         engine.save_map(&map_record(3)).unwrap();
         engine
     }

@@ -54,7 +54,9 @@ mod tests {
     type TestEngine = Engine<FakeSink, FakeStore>;
 
     fn engine() -> TestEngine {
-        Engine::new(FakeSink::default(), FakeStore::default(), &[])
+        let mut engine = Engine::new(FakeSink::default(), FakeStore::default(), &[]);
+        engine.on = true;
+        engine
     }
 
     fn status(engine: &mut TestEngine) -> Status {

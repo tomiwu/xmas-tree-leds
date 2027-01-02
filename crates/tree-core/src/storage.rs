@@ -11,11 +11,13 @@
 //!
 //! The functions work on byte slices. They do not allocate and they do not panic.
 
+use crate::color::Rgb;
 use crate::config::{Config, DataSpeed, NAME_MAX, WifiMode};
 use crate::frame::{MAX_PIXELS, PixelPos};
 use crate::layout::{Layout, Surface, TextMode};
 use crate::look::{Look, PALETTES, Palette, SCALE_MAX_MM, SCALE_MIN_MM};
 use crate::order::ColorOrder;
+use crate::show::Show;
 use crate::text::{TEXT_MAX, Text};
 
 const CONFIG_MAGIC: u8 = 0xC0;
@@ -23,6 +25,10 @@ const POSITIONS_MAGIC: u8 = 0xD0;
 const LOOK_MAGIC: u8 = 0xE0;
 const TEXT_MAGIC: u8 = 0xF0;
 const LAYOUT_MAGIC: u8 = 0xF1;
+const SHOW_MAGIC: u8 = 0xE1;
+/// The boot record payload: the boot count (4 bytes).
+const BOOT_PAYLOAD_LEN: usize = 4;
+const BOOT_MAGIC: u8 = 0xE2;
 /// The layout payload: mode, surface, spin (1 byte each), x and z offsets and the
 /// two angles (2 bytes each).
 const LAYOUT_PAYLOAD_LEN: usize = 11;
@@ -30,6 +36,11 @@ const LAYOUT_PAYLOAD_LEN: usize = 11;
 const TEXT_PAYLOAD_LEN: usize = 1 + TEXT_MAX;
 /// The look payload: scale (2 bytes), seed (4 bytes) and palette (1 byte).
 const LOOK_PAYLOAD_LEN: usize = 7;
+/// The show payload: the length of the effect name (1 byte), the effect name
+/// (16 bytes), the speed, the brightness, the flags, colour A and colour B.
+const SHOW_PAYLOAD_LEN: usize = 26;
+/// The longest effect name in the show record.
+const SHOW_NAME_LEN: usize = crate::show::EFFECT_NAME_LEN;
 const VERSION: u8 = 1;
 /// Magic byte, version byte and CRC-32.
 const OVERHEAD: usize = 6;
@@ -384,6 +395,83 @@ pub fn decode_positions(bytes: &[u8], out: &mut [PixelPos]) -> Result<usize, Sto
         *slot = PixelPos::new(read_i16(chunk, 0), read_i16(chunk, 2), read_i16(chunk, 4));
     }
     Ok(count)
+}
+
+/// The size of an encoded `Show` in bytes.
+pub const SHOW_LEN: usize = SHOW_PAYLOAD_LEN + OVERHEAD;
+
+/// The flag bit of a tree that is on.
+const SHOW_ON: u8 = 1;
+
+/// The flag bit of a running program.
+const SHOW_PROGRAM: u8 = 2;
+
+/// Write a `Show` to `out`. Return the number of bytes written.
+pub fn encode_show(show: &Show, out: &mut [u8]) -> Result<usize, StorageError> {
+    let name = show.effect_name().as_bytes();
+    if name.len() > SHOW_NAME_LEN {
+        return Err(StorageError::InvalidField);
+    }
+    write_record(out, SHOW_MAGIC, SHOW_PAYLOAD_LEN, |p| {
+        p[0] = name.len() as u8;
+        p[1..1 + name.len()].copy_from_slice(name);
+        p[17] = show.speed;
+        p[18] = show.brightness;
+        p[19] = u8::from(show.on) * SHOW_ON + u8::from(show.program) * SHOW_PROGRAM;
+        p[20..23].copy_from_slice(&[show.color_a.r, show.color_a.g, show.color_a.b]);
+        p[23..26].copy_from_slice(&[show.color_b.r, show.color_b.g, show.color_b.b]);
+    })
+}
+
+/// Return true when the name, the speed, the brightness and the flags are valid.
+fn show_fields_are_valid(p: &[u8; SHOW_PAYLOAD_LEN]) -> bool {
+    let checks = [
+        (1..=SHOW_NAME_LEN).contains(&usize::from(p[0])),
+        p[17] <= 100,
+        p[18] <= 100,
+        p[19] & !(SHOW_ON | SHOW_PROGRAM) == 0,
+    ];
+    checks.iter().all(|ok| *ok)
+}
+
+/// Read a `Show` from `bytes`. A damaged record or a wrong value gives an error.
+pub fn decode_show(bytes: &[u8]) -> Result<Show, StorageError> {
+    let p: [u8; SHOW_PAYLOAD_LEN] = read_record(bytes, SHOW_MAGIC)?
+        .try_into()
+        .map_err(|_| StorageError::BadLength)?;
+    if !show_fields_are_valid(&p) {
+        return Err(StorageError::InvalidField);
+    }
+    let mut effect = [0u8; SHOW_NAME_LEN];
+    effect[..usize::from(p[0])].copy_from_slice(&p[1..1 + usize::from(p[0])]);
+    Ok(Show {
+        effect,
+        effect_len: p[0],
+        speed: p[17],
+        brightness: p[18],
+        on: p[19] & SHOW_ON != 0,
+        program: p[19] & SHOW_PROGRAM != 0,
+        color_a: Rgb::new(p[20], p[21], p[22]),
+        color_b: Rgb::new(p[23], p[24], p[25]),
+    })
+}
+
+/// The size of an encoded boot count in bytes.
+pub const BOOT_LEN: usize = BOOT_PAYLOAD_LEN + OVERHEAD;
+
+/// Write a boot count to `out`. Return the number of bytes written.
+pub fn encode_boots(boots: u32, out: &mut [u8]) -> Result<usize, StorageError> {
+    write_record(out, BOOT_MAGIC, BOOT_PAYLOAD_LEN, |p| {
+        p.copy_from_slice(&boots.to_le_bytes());
+    })
+}
+
+/// Read a boot count from `bytes`.
+pub fn decode_boots(bytes: &[u8]) -> Result<u32, StorageError> {
+    let p: [u8; BOOT_PAYLOAD_LEN] = read_record(bytes, BOOT_MAGIC)?
+        .try_into()
+        .map_err(|_| StorageError::BadLength)?;
+    Ok(u32::from_le_bytes(p))
 }
 
 #[cfg(test)]

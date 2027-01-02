@@ -156,7 +156,9 @@ impl Default for App {
 impl App {
     /// Make an app with the model tree and an empty store.
     pub fn new() -> Self {
-        let engine = Engine::new(NoSink, FakeStore::default(), &tree_positions());
+        let mut engine = Engine::new(NoSink, FakeStore::default(), &tree_positions());
+        // The mock tree has no saved show. It starts on, so the preview shows the effect.
+        let _ = engine.execute_line("on");
         Self {
             engine,
             buffer: Buffer::default(),
